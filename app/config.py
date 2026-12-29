@@ -1,0 +1,48 @@
+"""Application configuration loaded from environment variables."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime settings for the Customer Support RAG Chatbot."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # LLM configuration
+    llm_provider: Literal["openai", "anthropic"] = "openai"
+    openai_api_key: str = ""
+    anthropic_api_key: str = ""
+    openai_chat_model: str = "gpt-4o-mini"
+    anthropic_chat_model: str = "claude-3-5-sonnet-latest"
+
+    # Embedding configuration
+    embedding_provider: Literal["default", "openai"] = "default"
+    openai_embedding_model: str = "text-embedding-3-small"
+
+    # Storage & data paths
+    articles_dir: Path = Path("data/help_articles")
+    chroma_persist_dir: Path = Path("data/chroma_db")
+    chroma_collection_name: str = "help_articles"
+
+    # Heading-aware chunking parameters
+    chunk_max_chars: int = 1200
+    chunk_min_chars: int = 150
+    chunk_overlap_chars: int = 120
+
+    # Retrieval & grounding parameters
+    top_k_results: int = 5
+    min_relevance_score: float = 0.25
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return a cached Settings instance."""
+    return Settings()

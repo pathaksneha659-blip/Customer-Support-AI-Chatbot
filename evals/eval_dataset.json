@@ -1,0 +1,37 @@
+[
+  {
+    "id": "eval-001",
+    "question": "How long do I have to request a refund on a first-time annual subscription?",
+    "expected_category": "refunds",
+    "expected_url_substring": "refund-policy-and-eligibility",
+    "expected_keywords": ["14", "annual", "refund"]
+  },
+  {
+    "id": "eval-002",
+    "question": "How many times does AcmeSaaS retry a failed credit card payment before entering read-only mode?",
+    "expected_category": "billing",
+    "expected_url_substring": "updating-payment-methods-and-cards",
+    "expected_keywords": ["three", "10 days", "read-only"]
+  },
+  {
+    "id": "eval-003",
+    "question": "Is SMS-based two-factor authentication supported?",
+    "expected_category": "security",
+    "expected_url_substring": "enabling-two-factor-authentication",
+    "expected_keywords": ["SMS", "not supported", "TOTP"]
+  },
+  {
+    "id": "eval-004",
+    "question": "How long are deleted workspaces kept before permanent data purge?",
+    "expected_category": "accounts",
+    "expected_url_substring": "deleting-your-account-or-workspace",
+    "expected_keywords": ["14 days", "soft-deleted", "permanently"]
+  },
+  {
+    "id": "eval-005",
+    "question": "Which header is used to verify AcmeSaaS webhook signatures?",
+    "expected_category": "integrations",
+    "expected_url_substring": "webhooks-configuration-and-signatures",
+    "expected_keywords": ["X-Acme-Signature", "HMAC-SHA256"]
+  }
+]

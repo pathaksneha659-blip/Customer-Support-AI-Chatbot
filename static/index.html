@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AcmeSaaS Support RAG Chatbot</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-alt: #0b1220;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-dark: #0284c7;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 600;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.85rem;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.ok { background: var(--ok); }
+    .dot.degraded { background: var(--warn); }
+    .dot.error { background: var(--danger); }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--panel-alt);
+      color: var(--text);
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 0.85rem;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary {
+      background: var(--accent-dark);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 380px;
+      min-height: 0;
+    }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; }
+      aside { display: none; }
+    }
+    .chat-col {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      border-right: 1px solid var(--border);
+    }
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .msg {
+      max-width: 82%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      line-height: 1.45;
+      font-size: 0.94rem;
+      border: 1px solid var(--border);
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: #172554;
+      border-color: #1d4ed8;
+    }
+    .msg.bot {
+      align-self: flex-start;
+      background: var(--panel);
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .badge.handoff { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid #d97706; }
+    .badge.blocked { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid #dc2626; }
+    .badge.latency { background: rgba(56, 189, 248, 0.15); color: #7dd3fc; border: 1px solid #0284c7; }
+    .handoff-box {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: rgba(245, 158, 11, 0.1);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      font-size: 0.82rem;
+      color: #fde68a;
+    }
+    .citations {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 0.82rem;
+    }
+    .citations a {
+      color: var(--accent);
+      text-decoration: none;
+      word-break: break-word;
+    }
+    .citations a:hover { text-decoration: underline; }
+    form.composer {
+      display: flex;
+      gap: 10px;
+      padding: 14px 20px;
+      background: var(--panel);
+      border-top: 1px solid var(--border);
+    }
+    form.composer input {
+      flex: 1;
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel-alt);
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+    form.composer input:focus { outline: 1px solid var(--accent); }
+    aside {
+      display: flex;
+      flex-direction: column;
+      background: var(--panel-alt);
+      min-height: 0;
+      padding: 14px;
+      gap: 12px;
+      overflow-y: auto;
+    }
+    .side-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .side-card h2 {
+      margin: 0 0 8px 0;
+      font-size: 0.85rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      font-size: 0.82rem;
+    }
+    .metric-item {
+      background: var(--panel-alt);
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+    .metric-item span { display: block; color: var(--muted); font-size: 0.74rem; }
+    .metric-item strong { font-size: 0.95rem; }
+    pre {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 0.76rem;
+      color: #cbd5e1;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AcmeSaaS Customer Support RAG</h1>
+    <div class="toolbar">
+      <span class="pill" title="Current session ID">
+        Session: <code id="session-id-label"></code>
+      </span>
+      <button id="reset-session-btn" type="button">Reset Session</button>
+      <label class="pill" style="cursor:pointer;">
+        <input id="strict-toggle" type="checkbox" />
+        strict=true
+      </label>
+      <button id="refresh-health-btn" type="button">
+        <span id="health-dot" class="dot"></span>
+        <span id="health-text">Health: checking...</span>
+      </button>
+      <button id="refresh-metrics-btn" type="button">Refresh Metrics</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="chat-col">
+      <div id="messages" class="messages"></div>
+      <form id="chat-form" class="composer">
+        <input
+          id="chat-input"
+          type="text"
+          placeholder="Ask about billing, refunds, accounts, security, or integrations..."
+          autocomplete="off"
+          required
+        />
+        <button id="send-btn" class="primary" type="submit">Send</button>
+      </form>
+    </section>
+
+    <aside>
+      <div class="side-card">
+        <h2>Telemetry (/metrics)</h2>
+        <div id="metrics-grid" class="metrics-grid"></div>
+      </div>
+      <div class="side-card" style="flex:1; min-height: 180px;">
+        <h2>Last Raw JSON Payload</h2>
+        <pre id="raw-json">{}</pre>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    const API_BASE = window.location.origin.startsWith("http")
+      ? window.location.origin
+      : "http://127.0.0.1:8000";
+
+    const messagesEl = document.getElementById("messages");
+    const chatForm = document.getElementById("chat-form");
+    const chatInput = document.getElementById("chat-input");
+    const sendBtn = document.getElementById("send-btn");
+    const sessionLabel = document.getElementById("session-id-label");
+    const resetSessionBtn = document.getElementById("reset-session-btn");
+    const strictToggle = document.getElementById("strict-toggle");
+    const refreshHealthBtn = document.getElementById("refresh-health-btn");
+    const refreshMetricsBtn = document.getElementById("refresh-metrics-btn");
+    const healthDot = document.getElementById("health-dot");
+    const healthText = document.getElementById("health-text");
+    const metricsGrid = document.getElementById("metrics-grid");
+    const rawJsonEl = document.getElementById("raw-json");
+
+    let sessionId = newSessionId();
+
+    function newSessionId() {
+      return "sess-" + Math.random().toString(36).slice(2, 10);
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function safeUrl(url) {
+      try {
+        const parsed = new URL(String(url), API_BASE);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          return parsed.href;
+        }
+      } catch (_) {}
+      return "#";
+    }
+
+    function updateSessionDisplay() {
+      sessionLabel.textContent = sessionId;
+    }
+
+    function appendUserMessage(text) {
+      const div = document.createElement("div");
+      div.className = "msg user";
+      div.innerHTML = escapeHtml(text);
+      messagesEl.appendChild(div);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function appendBotMessage(data) {
+      const div = document.createElement("div");
+      div.className = "msg bot";
+
+      const badges = [];
+      if (data.handoff) {
+        badges.push('<span class="badge handoff">HUMAN HANDOFF</span>');
+      }
+      if (data.blocked_reason) {
+        badges.push(`<span class="badge blocked">BLOCKED: ${escapeHtml(data.blocked_reason)}</span>`);
+      }
+      if (typeof data.latency_ms === "number") {
+        badges.push(`<span class="badge latency">${escapeHtml(data.latency_ms.toFixed(1))} ms</span>`);
+      }
+
+      let html = badges.length ? `<div class="badges">${badges.join("")}</div>` : "";
+      html += `<div>${escapeHtml(data.reply || "").replace(/\n/g, "<br>")}</div>`;
+
+      if (data.handoff && data.handoff_summary) {
+        html += `<div class="handoff-box"><strong>Handoff Summary:</strong> ${escapeHtml(data.handoff_summary)}</div>`;
+      }
+
+      if (Array.isArray(data.citations) && data.citations.length > 0) {
+        const links = data.citations
+          .map((c, idx) => {
+            const href = escapeHtml(safeUrl(c.url));
+            const title = escapeHtml(c.title || c.url);
+            return `<a href="${href}" target="_blank" rel="noopener noreferrer">[${idx + 1}] ${title}</a>`;
+          })
+          .join("");
+        html += `<div class="citations"><strong>Sources</strong>${links}</div>`;
+      }
+
+      div.innerHTML = html;
+      messagesEl.appendChild(div);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    async function fetchHealth() {
+      const strict = strictToggle.checked ? "true" : "false";
+      try {
+        const res = await fetch(`${API_BASE}/health?strict=${strict}`);
+        const data = await res.json();
+        rawJsonEl.textContent = JSON.stringify(data, null, 2);
+
+        const isOk = res.ok && data.status === "ok";
+        healthDot.className = "dot " + (isOk ? "ok" : "degraded");
+        const count = data.indexed_chunks ?? data.vectorstore?.chunk_count ?? 0;
+        healthText.textContent = `Health: ${data.status} (${count} chunks, HTTP ${res.status})`;
+      } catch (err) {
+        healthDot.className = "dot error";
+        healthText.textContent = "Health: unreachable";
+        rawJsonEl.textContent = JSON.stringify({ error: String(err) }, null, 2);
+      }
+    }
+
+    async function fetchMetrics() {
+      try {
+        const res = await fetch(`${API_BASE}/metrics`);
+        const data = await res.json();
+        const items = [
+          ["Total Chats", data.total_chats],
+          ["Answered", data.answered_chats],
+          ["Refused", data.refused_chats],
+          ["Handoffs", `${data.handoff_count} (${(data.handoff_rate * 100).toFixed(1)}%)`],
+          ["Blocked Out", data.blocked_output_count],
+          ["p50 / p95 ms", `${data.p50_latency_ms} / ${data.p95_latency_ms}`],
+        ];
+        metricsGrid.innerHTML = items
+          .map(([k, v]) => `<div class="metric-item"><span>${escapeHtml(k)}</span><strong>${escapeHtml(v)}</strong></div>`)
+          .join("");
+      } catch (_) {
+        metricsGrid.innerHTML = `<div class="metric-item"><span>Status</span><strong>Unavailable</strong></div>`;
+      }
+    }
+
+    chatForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const message = chatInput.value.trim();
+      if (!message) return;
+
+      appendUserMessage(message);
+      chatInput.value = "";
+      sendBtn.disabled = true;
+
+      try {
+        const res = await fetch(`${API_BASE}/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_id: sessionId, message }),
+        });
+        const data = await res.json();
+        rawJsonEl.textContent = JSON.stringify(data, null, 2);
+        if (!res.ok) {
+          appendBotMessage({
+            reply: data.detail || `Request failed with HTTP ${res.status}`,
+            blocked_reason: `HTTP ${res.status}`,
+            citations: [],
+            handoff: false,
+          });
+        } else {
+          appendBotMessage(data);
+        }
+      } catch (err) {
+        const errPayload = { error: String(err) };
+        rawJsonEl.textContent = JSON.stringify(errPayload, null, 2);
+        appendBotMessage({
+          reply: "Unable to reach the chatbot API.",
+          blocked_reason: "network_error",
+          citations: [],
+          handoff: false,
+        });
+      } finally {
+        sendBtn.disabled = false;
+        chatInput.focus();
+        fetchMetrics();
+      }
+    });
+
+    resetSessionBtn.addEventListener("click", () => {
+      sessionId = newSessionId();
+      updateSessionDisplay();
+      messagesEl.innerHTML = "";
+      rawJsonEl.textContent = "{}";
+    });
+
+    strictToggle.addEventListener("change", fetchHealth);
+    refreshHealthBtn.addEventListener("click", fetchHealth);
+    refreshMetricsBtn.addEventListener("click", fetchMetrics);
+
+    updateSessionDisplay();
+    fetchHealth();
+    fetchMetrics();
+  </script>
+</body>
+</html>
