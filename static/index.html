@@ -50,6 +50,17 @@
       gap: 10px;
       font-size: 0.85rem;
     }
+    .upload-form {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .upload-form input[type="file"] {
+      max-width: 190px;
+      font-size: 0.76rem;
+    }
+    .upload-form button { padding: 5px 9px; }
     .pill {
       display: inline-flex;
       align-items: center;
@@ -90,10 +101,6 @@
       display: grid;
       grid-template-columns: 1fr 380px;
       min-height: 0;
-    }
-    @media (max-width: 900px) {
-      main { grid-template-columns: 1fr; }
-      aside { display: none; }
     }
     .chat-col {
       display: flex;
@@ -229,6 +236,10 @@
       max-height: 360px;
       overflow-y: auto;
     }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; }
+      main > aside { display: none; }
+    }
   </style>
 </head>
 <body>
@@ -239,6 +250,10 @@
         Session: <code id="session-id-label"></code>
       </span>
       <button id="reset-session-btn" type="button">Reset Session</button>
+      <form id="upload-form" class="upload-form">
+        <input id="document-file" type="file" accept=".md,.txt,.pdf" aria-label="Help document" required />
+        <button id="upload-btn" type="submit">Upload &amp; Index</button>
+      </form>
       <label class="pill" style="cursor:pointer;">
         <input id="strict-toggle" type="checkbox" />
         strict=true
@@ -289,6 +304,9 @@
     const sendBtn = document.getElementById("send-btn");
     const sessionLabel = document.getElementById("session-id-label");
     const resetSessionBtn = document.getElementById("reset-session-btn");
+    const uploadForm = document.getElementById("upload-form");
+    const documentFile = document.getElementById("document-file");
+    const uploadBtn = document.getElementById("upload-btn");
     const strictToggle = document.getElementById("strict-toggle");
     const refreshHealthBtn = document.getElementById("refresh-health-btn");
     const refreshMetricsBtn = document.getElementById("refresh-metrics-btn");
@@ -372,6 +390,15 @@
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
 
+    async function readResponse(res) {
+      const text = await res.text();
+      try {
+        return JSON.parse(text);
+      } catch (_) {
+        return { detail: text || `Request failed with HTTP ${res.status}` };
+      }
+    }
+
     async function fetchHealth() {
       const strict = strictToggle.checked ? "true" : "false";
       try {
@@ -418,6 +445,13 @@
       appendUserMessage(message);
       chatInput.value = "";
       sendBtn.disabled = true;
+      sendBtn.textContent = "Sending...";
+      const loading = document.createElement("div");
+      loading.className = "msg bot";
+      loading.setAttribute("aria-live", "polite");
+      loading.textContent = "Searching the Help Center...";
+      messagesEl.appendChild(loading);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
 
       try {
         const res = await fetch(`${API_BASE}/chat`, {
@@ -425,7 +459,8 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ session_id: sessionId, message }),
         });
-        const data = await res.json();
+        const data = await readResponse(res);
+        loading.remove();
         rawJsonEl.textContent = JSON.stringify(data, null, 2);
         if (!res.ok) {
           appendBotMessage({
@@ -438,6 +473,7 @@
           appendBotMessage(data);
         }
       } catch (err) {
+        loading.remove();
         const errPayload = { error: String(err) };
         rawJsonEl.textContent = JSON.stringify(errPayload, null, 2);
         appendBotMessage({
@@ -448,8 +484,52 @@
         });
       } finally {
         sendBtn.disabled = false;
+        sendBtn.textContent = "Send";
         chatInput.focus();
         fetchMetrics();
+      }
+    });
+
+    uploadForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const file = documentFile.files[0];
+      if (!file) return;
+
+      uploadBtn.disabled = true;
+      uploadBtn.textContent = "Uploading...";
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+        const res = await fetch(`${API_BASE}/documents`, { method: "POST", body: formData });
+        const data = await readResponse(res);
+        rawJsonEl.textContent = JSON.stringify(data, null, 2);
+        if (!res.ok) {
+          appendBotMessage({
+            reply: data.detail || `Upload failed with HTTP ${res.status}`,
+            blocked_reason: `HTTP ${res.status}`,
+            citations: [],
+            handoff: false,
+          });
+        } else {
+          appendBotMessage({
+            reply: `Indexed ${data.chunks_indexed} chunks from ${file.name}.`,
+            citations: [],
+            handoff: false,
+          });
+          documentFile.value = "";
+          fetchHealth();
+        }
+      } catch (err) {
+        rawJsonEl.textContent = JSON.stringify({ error: String(err) }, null, 2);
+        appendBotMessage({
+          reply: "Unable to upload the document to the chatbot API.",
+          blocked_reason: "network_error",
+          citations: [],
+          handoff: false,
+        });
+      } finally {
+        uploadBtn.disabled = false;
+        uploadBtn.textContent = "Upload & Index";
       }
     });
 

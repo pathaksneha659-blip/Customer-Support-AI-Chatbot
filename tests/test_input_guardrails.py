@@ -101,3 +101,13 @@ def test_malformed_classifier_json_fails_closed() -> None:
     decision = _parse_classifier_json("not valid json at all")
     assert decision.allowed is False
     assert decision.category == "unsafe"
+
+
+def test_blocked_safe_classification_still_gets_a_refusal() -> None:
+    decision = GuardrailDecision(
+        allowed=False,
+        reason="Classifier returned inconsistent fields.",
+        category="safe",
+    )
+
+    assert get_refusal_message(decision)

@@ -173,6 +173,19 @@ def test_incremental_ingest_and_rebuild(tmp_path: Path) -> None:
     assert s4.total_chunks_in_store == 1
 
 
+def test_incremental_ingest_indexes_uploaded_text_documents(tmp_path: Path) -> None:
+    text_file = tmp_path / "uploaded_guide.txt"
+    text_file.write_text("Workspace owners can download invoices in Billing settings.", encoding="utf-8")
+    store = InMemoryVectorStore()
+
+    summary = run_ingest(articles_dir=tmp_path, store=store, settings=Settings())
+
+    assert summary.articles_scanned == 1
+    assert summary.articles_added == 1
+    assert summary.chunks_indexed == 1
+    assert summary.total_chunks_in_store == 1
+
+
 def test_deduplicate_by_canonical_url_and_breadcrumbs() -> None:
     c1 = RetrievedChunk(
         chunk_id="c1",
@@ -208,3 +221,29 @@ def test_deduplicate_by_canonical_url_and_breadcrumbs() -> None:
     handoff_res = evaluate_retrieval_confidence([c1, c2], min_relevance_score=0.95)
     assert handoff_res.needs_handoff is True
     assert len(handoff_res.fallback_citations) == 1
+
+
+def test_confident_retrieval_keeps_multiple_sections_from_one_article() -> None:
+    chunks = [
+        RetrievedChunk(
+            chunk_id=f"section-{index}",
+            text=f"Section {index} detail",
+            title="Billing Guide",
+            url="https://example.com/billing",
+            section=f"Section {index}",
+            category="billing",
+            updated_at="2026-11-01",
+            similarity_score=score,
+            distance=1 - score,
+            metadata={},
+        )
+        for index, score in enumerate((0.91, 0.82), start=1)
+    ]
+
+    decision = evaluate_retrieval_confidence(chunks, min_relevance_score=0.25)
+
+    assert decision.needs_handoff is False
+    assert [chunk.chunk_id for chunk in decision.relevant_chunks] == [
+        "section-1",
+        "section-2",
+    ]

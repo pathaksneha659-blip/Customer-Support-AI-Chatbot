@@ -17,14 +17,14 @@ class Settings(BaseSettings):
     )
 
     # LLM configuration
-    llm_provider: Literal["openai", "anthropic"] = "openai"
-    openai_api_key: str = ""
-    anthropic_api_key: str = ""
-    openai_chat_model: str = "gpt-4o-mini"
-    anthropic_chat_model: str = "claude-3-5-sonnet-latest"
+    llm_provider: Literal["gemini"] = "gemini"
+    gemini_api_key: str = ""
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    gemini_model: str = "gemini-2.5-flash"
 
     # Embedding configuration
     embedding_provider: Literal["default", "openai"] = "default"
+    openai_embedding_api_key: str = ""
     openai_embedding_model: str = "text-embedding-3-small"
 
     # Storage & data paths

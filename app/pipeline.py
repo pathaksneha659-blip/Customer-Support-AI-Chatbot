@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pydantic import ValidationError
 
 from app.config import Settings, get_settings
+from app.gemini import chat_completion
 from app.guardrails_input import InputGuardrail, get_refusal_message
 from app.guardrails_output import OutputGuardrail, SAFE_FALLBACK_ANSWER
 from app.handoff import LOW_CONFIDENCE_HANDOFF_REPLY, evaluate_retrieval_confidence
@@ -85,19 +86,6 @@ class TelemetryStore:
             )
 
 
-def _deduplicate_citations(chunks: list[RetrievedChunk], limit: int = 3) -> list[Citation]:
-    seen_urls: set[str] = set()
-    citations: list[Citation] = []
-    for chunk in chunks:
-        if not chunk.url or not chunk.title or chunk.url in seen_urls:
-            continue
-        seen_urls.add(chunk.url)
-        citations.append(Citation(title=chunk.title, url=chunk.url))
-        if len(citations) >= limit:
-            break
-    return citations
-
-
 class SupportPipeline:
     """Orchestrates input guardrails, retrieval, grounded generation, and output guardrails."""
 
@@ -125,38 +113,13 @@ class SupportPipeline:
         if self._llm_generator is not None:
             return self._llm_generator(user_prompt)
 
-        if self._settings.llm_provider == "anthropic":
-            if not self._settings.anthropic_api_key:
-                raise ValueError("ANTHROPIC_API_KEY is not configured.")
-            from anthropic import Anthropic
-
-            client = Anthropic(api_key=self._settings.anthropic_api_key)
-            resp = client.messages.create(
-                model=self._settings.anthropic_chat_model,
-                max_tokens=1024,
-                temperature=0.0,
-                system=SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": user_prompt}],
-            )
-            raw = "".join(
-                block.text for block in resp.content if getattr(block, "type", None) == "text"
-            ).strip()
-        else:
-            if not self._settings.openai_api_key:
-                raise ValueError("OPENAI_API_KEY is not configured.")
-            from openai import OpenAI
-
-            client = OpenAI(api_key=self._settings.openai_api_key)
-            resp = client.chat.completions.create(
-                model=self._settings.openai_chat_model,
-                temperature=0.0,
-                response_format={"type": "json_object"},
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": user_prompt},
-                ],
-            )
-            raw = (resp.choices[0].message.content or "").strip()
+        raw = chat_completion(
+            self._settings,
+            system_prompt=SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            max_tokens=1024,
+            json_mode=True,
+        )
 
         try:
             return GroundedAnswer.model_validate(json.loads(raw))

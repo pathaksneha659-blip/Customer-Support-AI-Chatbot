@@ -14,10 +14,15 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.chunking import chunk_markdown_text
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from app.chunking import chunk_markdown_file, list_document_files
 from app.config import Settings, get_settings
 from app.models import DocumentChunk
 from app.vectorstore import (
@@ -51,7 +56,7 @@ def run_ingest(
     if not articles_dir.exists():
         raise FileNotFoundError(f"Articles directory not found: {articles_dir}")
 
-    article_files = sorted(articles_dir.glob("*.md"))
+    article_files = list_document_files(articles_dir)
 
     if rebuild:
         store.reset()
@@ -71,17 +76,15 @@ def run_ingest(
     skipped = 0
 
     for path in article_files:
-        raw_text = path.read_text(encoding="utf-8")
-        file_hash = compute_text_hash(raw_text)
+        file_hash = compute_text_hash(path.read_bytes().decode("utf-8", errors="replace"))
         prev_hash = existing_hashes.get(path.name)
 
         if not rebuild and prev_hash == file_hash:
             skipped += 1
             continue
 
-        chunks = chunk_markdown_text(
-            raw_text=raw_text,
-            source_file=path.name,
+        chunks = chunk_markdown_file(
+            file_path=path,
             max_chars=settings.chunk_max_chars,
             min_chars=settings.chunk_min_chars,
             overlap_chars=settings.chunk_overlap_chars,

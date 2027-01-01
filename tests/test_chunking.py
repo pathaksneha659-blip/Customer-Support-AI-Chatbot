@@ -6,7 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from app.chunking import chunk_markdown_file, chunk_markdown_text, parse_frontmatter
+from app.chunking import (
+    chunk_markdown_file,
+    chunk_markdown_text,
+    list_document_files,
+    parse_frontmatter,
+)
 
 SAMPLE_ARTICLE = """---
 title: "Sample Billing Guide"
@@ -97,6 +102,31 @@ updated_at: "2026-11-01"
         assert chunk.heading_path == "Detailed Policy"
 
 
+def test_chunk_size_is_respected_when_metadata_heading_is_long() -> None:
+    article = f"""---
+title: "{'A' * 100}"
+url: "https://help.acmesaas.example.com/articles/long-title"
+category: "accounts"
+updated_at: "2026-11-01"
+---
+
+## {'B' * 100}
+
+{' '.join(['member access instructions'] * 20)}
+"""
+
+    chunks = chunk_markdown_text(
+        article,
+        source_file="long-title.md",
+        max_chars=64,
+        min_chars=0,
+        overlap_chars=10,
+    )
+
+    assert chunks
+    assert all(chunk.char_count <= 64 for chunk in chunks)
+
+
 def test_chunk_all_generated_articles() -> None:
     articles_dir = Path("data/help_articles")
     files = sorted(articles_dir.glob("*.md"))
@@ -112,3 +142,67 @@ def test_chunk_all_generated_articles() -> None:
         total_chunks += len(chunks)
 
     assert total_chunks > 30
+
+
+def test_chunking_supports_plain_text_documents(tmp_path: Path) -> None:
+    text_file = tmp_path / "billing_notes.txt"
+    text_file.write_text("Invoices are available under Settings > Billing.", encoding="utf-8")
+
+    chunks = chunk_markdown_file(text_file)
+
+    assert len(chunks) == 1
+    assert chunks[0].title == "Billing Notes"
+    assert chunks[0].category == "uploaded"
+    assert chunks[0].url == "/documents/billing_notes.txt"
+    assert "Invoices are available" in chunks[0].text
+    assert list_document_files(tmp_path) == [text_file]
+
+
+def test_uploaded_markdown_without_frontmatter_gets_metadata(tmp_path: Path) -> None:
+    markdown_file = tmp_path / "workspace_setup.md"
+    markdown_file.write_text(
+        "# Workspace Setup\n\nInvite members from Settings > Members.",
+        encoding="utf-8",
+    )
+
+    chunks = chunk_markdown_file(markdown_file)
+
+    assert len(chunks) == 1
+    assert chunks[0].title == "Workspace Setup"
+    assert chunks[0].category == "uploaded"
+    assert chunks[0].url == "/documents/workspace_setup.md"
+    assert "Invite members" in chunks[0].text
+
+
+def test_chunking_extracts_text_from_pdf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import pypdf
+
+    class Page:
+        @staticmethod
+        def extract_text() -> str:
+            return "The support team reviews refund requests within two business days."
+
+    class Reader:
+        pages = [Page()]
+
+    def fake_reader(_path: str) -> Reader:
+        return Reader()
+
+    monkeypatch.setattr(pypdf, "PdfReader", fake_reader)
+    pdf_file = tmp_path / "refund_policy.pdf"
+    pdf_file.write_bytes(b"test PDF")
+
+    chunks = chunk_markdown_file(pdf_file)
+
+    assert len(chunks) == 1
+    assert chunks[0].title == "Refund Policy"
+    assert chunks[0].url == "/documents/refund_policy.pdf"
+    assert "two business days" in chunks[0].text
+
+
+def test_empty_text_documents_are_rejected(tmp_path: Path) -> None:
+    empty_file = tmp_path / "empty.txt"
+    empty_file.write_text(" \n\t", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="is empty"):
+        chunk_markdown_file(empty_file)

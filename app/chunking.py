@@ -11,7 +11,9 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 import yaml
 
@@ -23,6 +25,7 @@ FENCE_RE = re.compile(r"^\s*(```|~~~)")
 SENTENCE_BOUNDARY_RE = re.compile(r"(?<=[.!?])\s+")
 
 REQUIRED_FRONTMATTER_FIELDS = ("title", "url", "category", "updated_at")
+SUPPORTED_DOCUMENT_SUFFIXES = frozenset({".md", ".txt", ".pdf"})
 
 
 @dataclass
@@ -127,7 +130,6 @@ def _split_long_paragraph(paragraph: str, max_chars: int, overlap_chars: int) ->
         # Fallback to word-boundary slicing for unstructured text blocks.
         pieces: list[str] = []
         start = 0
-        step = max(1, max_chars - overlap_chars)
         while start < len(paragraph):
             end = min(len(paragraph), start + max_chars)
             if end < len(paragraph):
@@ -176,7 +178,16 @@ def _split_section_body(
     overlap_chars: int,
 ) -> list[str]:
     """Split a section's body at paragraph boundaries so each chunk fits within max_chars."""
-    available = max(200, max_chars - len(header_prefix) - 2)
+    prefix_limit = max_chars // 4
+    if len(header_prefix) > prefix_limit:
+        header_prefix = (
+            f"{header_prefix[: prefix_limit - 3].rstrip()}..."
+            if prefix_limit >= 3
+            else header_prefix[:prefix_limit]
+        )
+    prefix_separator = "\n\n" if header_prefix else ""
+    available = max_chars - len(header_prefix) - len(prefix_separator)
+    overlap = min(overlap_chars, max(0, available - 1))
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
     if not paragraphs:
         return []
@@ -191,7 +202,7 @@ def _split_section_body(
                 chunks.append("\n\n".join(current_parts))
                 current_parts = []
                 current_len = 0
-            chunks.extend(_split_long_paragraph(para, available, overlap_chars))
+            chunks.extend(_split_long_paragraph(para, available, overlap))
             continue
 
         added_len = len(para) + (2 if current_parts else 0)
@@ -200,9 +211,9 @@ def _split_section_body(
             current_len += added_len
         else:
             chunks.append("\n\n".join(current_parts))
-            if overlap_chars > 0 and current_parts:
+            if overlap > 0 and current_parts:
                 last_para = current_parts[-1]
-                overlap_text = last_para[-overlap_chars:].strip()
+                overlap_text = last_para[-overlap:].strip()
                 if overlap_text and len(overlap_text) + 2 + len(para) <= available:
                     current_parts = [overlap_text, para]
                     current_len = len(overlap_text) + 2 + len(para)
@@ -213,7 +224,7 @@ def _split_section_body(
     if current_parts:
         chunks.append("\n\n".join(current_parts))
 
-    return [f"{header_prefix}\n\n{chunk}" for chunk in chunks]
+    return [f"{header_prefix}{prefix_separator}{chunk}" for chunk in chunks]
 
 
 def _merge_small_sections(
@@ -310,12 +321,64 @@ def chunk_markdown_file(
     min_chars: int = 150,
     overlap_chars: int = 120,
 ) -> list[DocumentChunk]:
-    """Read a Markdown file from disk and return its heading-aware DocumentChunks."""
-    raw_text = file_path.read_text(encoding="utf-8")
+    """Read a Markdown, text, or text-based PDF file and return heading-aware chunks."""
+    suffix = file_path.suffix.lower()
+    if suffix not in SUPPORTED_DOCUMENT_SUFFIXES:
+        raise ValueError(f"Unsupported document type: {suffix or '<no extension>'}")
+
+    if suffix == ".md":
+        raw_text = file_path.read_text(encoding="utf-8")
+        if not FRONTMATTER_RE.match(raw_text):
+            raw_text = _as_markdown_document(file_path, raw_text)
+    elif suffix == ".txt":
+        raw_text = _as_markdown_document(
+            file_path,
+            file_path.read_text(encoding="utf-8-sig"),
+        )
+    else:
+        from pypdf import PdfReader
+        from pypdf.errors import PdfReadError, PdfStreamError
+
+        try:
+            reader = PdfReader(str(file_path))
+            text = "\n\n".join(page.extract_text() or "" for page in reader.pages).strip()
+        except (PdfReadError, PdfStreamError) as exc:
+            raise ValueError(f"Unable to read PDF document {file_path.name}: {exc}") from exc
+        if not text:
+            raise ValueError(
+                f"PDF document {file_path.name} contains no extractable text. "
+                "Scanned PDFs require OCR before upload."
+            )
+        raw_text = _as_markdown_document(file_path, text)
+
     return chunk_markdown_text(
         raw_text=raw_text,
         source_file=file_path.name,
         max_chars=max_chars,
         min_chars=min_chars,
         overlap_chars=overlap_chars,
+    )
+
+
+def _as_markdown_document(file_path: Path, text: str) -> str:
+    """Wrap plain text or extracted PDF text in the metadata expected by the chunker."""
+    if not text.strip():
+        raise ValueError(f"Document {file_path.name} is empty.")
+
+    metadata = {
+        "title": file_path.stem.replace("_", " ").replace("-", " ").strip().title(),
+        "url": f"/documents/{quote(file_path.name, safe='')}",
+        "category": "uploaded",
+        "updated_at": datetime.now(timezone.utc).date().isoformat(),
+    }
+    frontmatter = yaml.safe_dump(metadata, sort_keys=False, allow_unicode=True).strip()
+    return f"---\n{frontmatter}\n---\n\n{text.strip()}"
+
+
+def list_document_files(articles_dir: Path) -> list[Path]:
+    """Return supported help-center documents in stable filename order."""
+    return sorted(
+        path
+        for path in articles_dir.iterdir()
+        if path.is_file() and path.suffix.lower() in SUPPORTED_DOCUMENT_SUFFIXES
     )

@@ -62,7 +62,7 @@ class ChatResponse(BaseModel):
     answer: str
     citations: list[Citation]
     grounded: bool
-    provider: Literal["openai", "anthropic"]
+    provider: Literal["gemini"]
     model: str
 
 
@@ -80,4 +80,4 @@ class HealthResponse(BaseModel):
     status: Literal["ok"]
     collection_name: str
     indexed_chunks: int
-    llm_provider: Literal["openai", "anthropic"]
+    llm_provider: Literal["gemini"]

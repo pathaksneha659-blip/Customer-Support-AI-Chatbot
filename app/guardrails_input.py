@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pydantic import ValidationError
 
 from app.config import Settings, get_settings
+from app.gemini import chat_completion
 from app.schemas import GuardrailCategory, GuardrailDecision
 
 MAX_INPUT_CHARS = 2000
@@ -72,7 +73,9 @@ ClassifierFn = Callable[[str], GuardrailDecision]
 
 def get_refusal_message(decision: GuardrailDecision) -> str:
     """Return a polite, in-character refusal message without leaking internal policy details."""
-    return REFUSAL_MESSAGES.get(decision.category, REFUSAL_MESSAGES["unsafe"])
+    if decision.allowed:
+        return ""
+    return REFUSAL_MESSAGES.get(decision.category) or REFUSAL_MESSAGES["unsafe"]
 
 
 def run_deterministic_checks(
@@ -157,40 +160,13 @@ class InputGuardrail:
         if self._classifier is not None:
             return self._classifier(message)
 
-        if self._settings.llm_provider == "anthropic":
-            if not self._settings.anthropic_api_key:
-                raise ValueError("ANTHROPIC_API_KEY is required for input guardrail classification.")
-            from anthropic import Anthropic
-
-            client = Anthropic(api_key=self._settings.anthropic_api_key)
-            resp = client.messages.create(
-                model="claude-3-5-haiku-latest",
-                max_tokens=200,
-                temperature=0.0,
-                system=_CLASSIFIER_SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": message}],
-            )
-            raw = "".join(
-                block.text for block in resp.content if getattr(block, "type", None) == "text"
-            ).strip()
-            return _parse_classifier_json(raw)
-
-        if not self._settings.openai_api_key:
-            raise ValueError("OPENAI_API_KEY is required for input guardrail classification.")
-        from openai import OpenAI
-
-        client = OpenAI(api_key=self._settings.openai_api_key)
-        resp = client.chat.completions.create(
-            model=self._settings.openai_chat_model,
-            temperature=0.0,
+        raw = chat_completion(
+            self._settings,
+            system_prompt=_CLASSIFIER_SYSTEM_PROMPT,
+            user_prompt=message,
             max_tokens=200,
-            response_format={"type": "json_object"},
-            messages=[
-                {"role": "system", "content": _CLASSIFIER_SYSTEM_PROMPT},
-                {"role": "user", "content": message},
-            ],
+            json_mode=True,
         )
-        raw = (resp.choices[0].message.content or "").strip()
         return _parse_classifier_json(raw)
 
     def evaluate(

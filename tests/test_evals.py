@@ -191,8 +191,8 @@ def test_live_mode_fails_on_missing_api_key_and_empty_collection(
     fake_chromadb = types.ModuleType("chromadb")
     monkeypatch.setitem(sys.modules, "chromadb", fake_chromadb)
 
-    settings_no_key = Settings(llm_provider="openai", openai_api_key="")
-    with pytest.raises(RuntimeError, match="OPENAI_API_KEY"):
+    settings_no_key = Settings(llm_provider="gemini", gemini_api_key="")
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
         _build_live_chat_fn(settings_no_key)
 
     class EmptyChromaStore:
@@ -207,7 +207,7 @@ def test_live_mode_fails_on_missing_api_key_and_empty_collection(
     import app.vectorstore as vs_mod
 
     monkeypatch.setattr(vs_mod, "ChromaVectorStore", EmptyChromaStore)
-    settings_with_key = Settings(llm_provider="openai", openai_api_key="sk-test-1234567890")
+    settings_with_key = Settings(llm_provider="gemini", gemini_api_key="test-gemini-key")
     with pytest.raises(RuntimeError, match=r"scripts/ingest\.py --rebuild"):
         _build_live_chat_fn(settings_with_key)
 
@@ -233,9 +233,9 @@ def test_live_mode_populates_eval_metadata_and_compare_report(
     monkeypatch.setattr(vs_mod, "ChromaVectorStore", PopulatedChromaStore)
 
     settings = Settings(
-        llm_provider="anthropic",
-        anthropic_api_key="sk-ant-test-key",
-        anthropic_chat_model="claude-3-5-sonnet-latest",
+        llm_provider="gemini",
+        gemini_api_key="test-gemini-key",
+        gemini_model="test-model",
         embedding_provider="default",
         top_k_results=6,
         min_relevance_score=0.3,
@@ -245,7 +245,7 @@ def test_live_mode_populates_eval_metadata_and_compare_report(
     assert meta.execution_mode == "live-rag"
     assert meta.retriever_backend == "chromadb:prod_help_articles (cosine)"
     assert meta.embedding_model == "chromadb-default-onnx"
-    assert meta.llm_model == "claude-3-5-sonnet-latest"
+    assert meta.llm_model == "test-model"
     assert meta.top_k == 6
     assert meta.min_relevance_score == 0.3
 

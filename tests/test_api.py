@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.errors import LLMProviderError
 from app.guardrails_input import InputGuardrail
 from app.guardrails_output import OutputGuardrail
 from app.main import app, get_pipeline, get_settings, get_telemetry, get_vector_store
 from app.pipeline import SupportPipeline, TelemetryStore
-from app.schemas import Citation, GroundedAnswer, GuardrailDecision
+from app.schemas import ChatRequest, Citation, GroundedAnswer, GuardrailDecision
 from app.vectorstore import RetrievedChunk
 
 
@@ -59,26 +62,29 @@ def _sample_chunk() -> RetrievedChunk:
 
 
 def test_health_endpoint() -> None:
-    app.dependency_overrides[get_settings] = lambda: Settings(llm_provider="openai")
+    app.dependency_overrides[get_settings] = lambda: Settings(llm_provider="gemini")
     app.dependency_overrides[get_vector_store] = lambda: StubVectorStore()
 
     client = TestClient(app)
     resp = client.get("/health")
+    api_resp = client.get("/api/health")
     app.dependency_overrides.clear()
 
     assert resp.status_code == 200
+    assert api_resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ok"
     assert body["collection_name"] == "test_help_articles"
     assert body["indexed_chunks"] == 30
     assert body["vectorstore"]["status"] == "ready"
+    assert api_resp.json() == body
 
 
 def test_health_endpoint_degraded_states_and_strict_mode(monkeypatch) -> None:
     import app.main as main_mod
 
     app.dependency_overrides.clear()
-    app.dependency_overrides[get_settings] = lambda: Settings(llm_provider="openai")
+    app.dependency_overrides[get_settings] = lambda: Settings(llm_provider="gemini")
     client = TestClient(app)
 
     # 1. Empty collection -> degraded (200 by default, 503 when strict=true)
@@ -131,6 +137,109 @@ def test_ui_endpoint_serves_html() -> None:
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/html")
     assert "AcmeSaaS Customer Support RAG" in resp.text
+
+
+def test_root_redirects_to_ui_and_docs_are_available() -> None:
+    client = TestClient(app)
+
+    root = client.get("/", follow_redirects=False)
+    docs = client.get("/docs")
+
+    assert root.status_code == 307
+    assert root.headers["location"] == "/ui"
+    assert docs.status_code == 200
+    assert docs.headers["content-type"].startswith("text/html")
+
+
+def test_empty_chat_message_is_rejected() -> None:
+    response = TestClient(app).post(
+        "/chat",
+        json={"session_id": "s1", "message": "   "},
+    )
+
+    assert response.status_code == 422
+
+
+def test_upload_endpoint_indexes_and_serves_text_document(tmp_path: Path) -> None:
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_settings] = lambda: Settings(articles_dir=tmp_path)
+    app.dependency_overrides[get_vector_store] = lambda: StubVectorStore()
+    client = TestClient(app)
+
+    response = client.post(
+        "/documents",
+        files={"file": ("billing_guide.txt", b"Download invoices from Billing settings.", "text/plain")},
+    )
+    downloaded = client.get("/documents/billing_guide.txt")
+    duplicate = client.post(
+        "/documents",
+        files={"file": ("billing_guide.txt", b"Replacement", "text/plain")},
+    )
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 201
+    assert response.json()["articles_processed"] == 1
+    assert response.json()["chunks_indexed"] == 1
+    assert downloaded.status_code == 200
+    assert downloaded.content == b"Download invoices from Billing settings."
+    assert duplicate.status_code == 409
+
+
+def test_upload_endpoint_rejects_unsupported_and_empty_documents(tmp_path: Path) -> None:
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_settings] = lambda: Settings(articles_dir=tmp_path)
+    app.dependency_overrides[get_vector_store] = lambda: StubVectorStore()
+    client = TestClient(app)
+
+    unsupported = client.post(
+        "/documents",
+        files={"file": ("malware.exe", b"data", "application/octet-stream")},
+    )
+    empty = client.post(
+        "/documents",
+        files={"file": ("empty.txt", b" \t\n", "text/plain")},
+    )
+    app.dependency_overrides.clear()
+
+    assert unsupported.status_code == 415
+    assert empty.status_code == 422
+    assert not (tmp_path / "empty.txt").exists()
+
+
+def test_missing_llm_configuration_returns_service_unavailable() -> None:
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_settings] = lambda: Settings(gemini_api_key="")
+    app.dependency_overrides[get_vector_store] = lambda: StubVectorStore([_sample_chunk()])
+    client = TestClient(app)
+
+    response = client.post(
+        "/chat",
+        json={"session_id": "s1", "message": "How do I download my invoices?"},
+    )
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 503
+    assert "GEMINI_API_KEY" in response.json()["detail"]
+
+
+def test_chat_provider_failure_returns_bad_gateway() -> None:
+    class FailedPipeline:
+        @staticmethod
+        def handle_chat(_request: ChatRequest):
+            raise LLMProviderError("The configured provider is unavailable.")
+
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_pipeline] = lambda: FailedPipeline()
+    client = TestClient(app)
+
+    response = client.post(
+        "/chat",
+        json={"session_id": "s1", "message": "How do I download my invoices?"},
+    )
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 502
+    assert "unavailable" in response.json()["detail"].lower()
 
 
 def test_chat_and_metrics_end_to_end() -> None:

@@ -1,8 +1,9 @@
-"""Grounded RAG pipeline using ChromaDB retrieval and OpenAI or Anthropic LLMs."""
+"""Grounded RAG pipeline using ChromaDB retrieval and Gemini generation."""
 
 from __future__ import annotations
 
 from app.config import Settings
+from app.gemini import chat_completion
 from app.models import ChatResponse, Citation
 from app.vectorstore import RetrievedChunk, VectorStore
 
@@ -42,45 +43,16 @@ class RAGService:
         context = "\n\n---\n\n".join(blocks)
         return f"Help Center Context:\n{context}\n\nCustomer Question: {question}"
 
-    def _call_openai(self, user_prompt: str) -> str:
-        if not self._settings.openai_api_key:
-            raise ValueError("OPENAI_API_KEY is not configured")
-        from openai import OpenAI
-
-        client = OpenAI(api_key=self._settings.openai_api_key)
-        response = client.chat.completions.create(
-            model=self._settings.openai_chat_model,
-            temperature=0.0,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt},
-            ],
-        )
-        content = response.choices[0].message.content
-        return (content or "").strip()
-
-    def _call_anthropic(self, user_prompt: str) -> str:
-        if not self._settings.anthropic_api_key:
-            raise ValueError("ANTHROPIC_API_KEY is not configured")
-        from anthropic import Anthropic
-
-        client = Anthropic(api_key=self._settings.anthropic_api_key)
-        response = client.messages.create(
-            model=self._settings.anthropic_chat_model,
+    def _call_gemini(self, user_prompt: str) -> str:
+        return chat_completion(
+            self._settings,
+            system_prompt=SYSTEM_PROMPT,
+            user_prompt=user_prompt,
             max_tokens=1024,
-            temperature=0.0,
-            system=SYSTEM_PROMPT,
-            messages=[{"role": "user", "content": user_prompt}],
         )
-        text_parts = [
-            block.text for block in response.content if getattr(block, "type", None) == "text"
-        ]
-        return "\n".join(text_parts).strip()
 
     def _generate_answer(self, user_prompt: str) -> tuple[str, str]:
-        if self._settings.llm_provider == "anthropic":
-            return self._call_anthropic(user_prompt), self._settings.anthropic_chat_model
-        return self._call_openai(user_prompt), self._settings.openai_chat_model
+        return self._call_gemini(user_prompt), self._settings.gemini_model
 
     def answer(
         self,
@@ -95,11 +67,7 @@ class RAGService:
             c for c in candidates if c.relevance_score >= self._settings.min_relevance_score
         ]
 
-        active_model = (
-            self._settings.anthropic_chat_model
-            if self._settings.llm_provider == "anthropic"
-            else self._settings.openai_chat_model
-        )
+        active_model = self._settings.gemini_model
 
         if not relevant:
             return ChatResponse(

@@ -30,13 +30,13 @@ def evaluate_retrieval_confidence(
     max_per_url: int = 1,
     max_fallback_citations: int = 2,
 ) -> HandoffDecision:
-    """Deduplicate retrieved chunks by canonical URL and check confidence threshold.
+    """Keep all confident context chunks and deduplicate fallback citation sources.
 
     Confidence gating is intentionally decoupled from retriever score calibration
     (e.g., Chroma cosine similarity vs. offline TF-IDF calibration).
     """
     deduped = deduplicate_by_canonical_url(candidates, max_per_url=max_per_url)
-    relevant = [c for c in deduped if c.similarity_score >= min_relevance_score]
+    relevant = [c for c in candidates if c.similarity_score >= min_relevance_score]
 
     if relevant:
         return HandoffDecision(

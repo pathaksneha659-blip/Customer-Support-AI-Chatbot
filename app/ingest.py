@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.chunking import chunk_markdown_file
+from app.chunking import chunk_markdown_file, list_document_files
 from app.config import Settings, get_settings
 from app.models import DocumentChunk, IngestResponse
 from app.vectorstore import VectorStore
@@ -19,12 +19,12 @@ def ingest_articles(
     vector_store: VectorStore,
     articles_dir: Path | None = None,
 ) -> IngestResponse:
-    """Chunk all Markdown articles in articles_dir and upsert them into ChromaDB."""
+    """Chunk all supported help-center documents and upsert them into ChromaDB."""
     target_dir = articles_dir or settings.articles_dir
     if not target_dir.exists():
         raise FileNotFoundError(f"Articles directory not found: {target_dir}")
 
-    article_files = sorted(target_dir.glob("*.md"))
+    article_files = list_document_files(target_dir)
     all_chunks: list[DocumentChunk] = []
     for path in article_files:
         chunks = chunk_markdown_file(

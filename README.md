@@ -1,6 +1,6 @@
 # Grounded Customer Support RAG Chatbot
 
-A production-oriented Customer Support Retrieval-Augmented Generation (RAG) chatbot built with **FastAPI**, **Pydantic v2**, **ChromaDB**, and **OpenAI / Anthropic**, featuring pre-retrieval input guardrails, post-generation citation/PII output guardrails, confidence-based human handoff, telemetry, and a 40-case evaluation suite.
+A production-oriented Customer Support Retrieval-Augmented Generation (RAG) chatbot built with **FastAPI**, **Pydantic v2**, **ChromaDB**, and the **Gemini API** through Google's OpenAI-compatible endpoint. It includes pre-retrieval input guardrails, post-generation citation/PII output guardrails, confidence-based human handoff, telemetry, and a 40-case evaluation suite.
 
 ---
 
@@ -9,6 +9,8 @@ A production-oriented Customer Support Retrieval-Augmented Generation (RAG) chat
 ```mermaid
 flowchart TD
     U["Client (POST /chat)"] --> IG["Input Guardrail (app/guardrails_input.py)\nDeterministic regex + LLM classifier"]
+    UP["POST /documents (.md / .txt / .pdf)"] --> ING["Document extraction and chunking"]
+    ING --> VS
     IG -- "Blocked (off_topic / pii / injection / unsafe)" --> REF["In-Character Refusal + Telemetry"]
     IG -- "Allowed (safe)" --> VS["ChromaDB Vector Store (app/vectorstore.py)\nCosine similarity retrieve(query, k)"]
     VS --> CONF{"Any chunk >=\nmin_relevance_score?"}
@@ -27,12 +29,13 @@ flowchart TD
 .
 ├── app/
 │   ├── __init__.py
-│   ├── chunking.py           # Heading-aware Markdown chunker preserving YAML frontmatter
+│   ├── chunking.py           # Markdown, text, and PDF extraction with heading-aware chunking
 │   ├── config.py             # Pydantic v2 BaseSettings
+│   ├── errors.py             # Explicit LLM configuration and provider errors
 │   ├── guardrails_input.py   # Deterministic pre-checks + structured LLM input classifier
 │   ├── guardrails_output.py  # PII/secret scanner + citation URL verifier + safe fallback
 │   ├── ingest.py             # App-level ingestion helper
-│   ├── main.py               # FastAPI endpoints (/health, /chat, /metrics, /ingest)
+│   ├── main.py               # FastAPI endpoints (/health, /chat, /metrics, /ingest, /documents)
 │   ├── models.py             # Article, chunk, health, and ingest schemas
 │   ├── pipeline.py           # SupportPipeline orchestration + TelemetryStore
 │   ├── prompts.py            # Strict grounded SYSTEM_PROMPT + user prompt builder
@@ -58,54 +61,40 @@ flowchart TD
 
 ## Quick Start (Windows PowerShell)
 
-### A) Offline / No-Key Mode (Immediate Run on `C:\Python314\python.exe`)
-
-Works out of the box without `chromadb` or an LLM API key:
+Use Python 3.11–3.13 for the supported ChromaDB runtime. The repository includes 30 Markdown articles; a Gemini API key is required for live chat. ChromaDB's default local embedding model remains independent of Gemini.
 
 ```powershell
-# 1. Verify imports & unit tests
-C:\Python314\python.exe -c "import app.main, app.pipeline, app.ingest, app.rag, app.schemas, app.prompts, app.guardrails_input, app.guardrails_output, app.handoff, app.chunking, app.vectorstore; print('ALL IMPORTS OK')"
-C:\Python314\python.exe -m pytest -v
-
-# 2. Run 40-case offline TF-IDF evaluation (writes evals/report.md)
-C:\Python314\python.exe evals\run_eval.py --offline
-
-# 3. Start FastAPI server and open UI / Swagger docs
-C:\Python314\python.exe -m uvicorn app.main:app --reload
-# Open http://127.0.0.1:8000/ui and http://127.0.0.1:8000/docs
-```
-
-### B) Live RAG Mode (Python 3.11–3.13 `.venv` + ChromaDB + OpenAI/Anthropic)
-
-```powershell
-# 1. Create .venv and install pinned dependencies (including chromadb)
-.\scripts\setup_venv.ps1 -PythonExe "py -3.12"
+# From the repository root; Python 3.13 is used if installed.
+.\scripts\setup_venv.ps1 -PythonVersion "3.13"
 .\.venv\Scripts\Activate.ps1
 
-# 2. Configure API key (OPENAI_API_KEY or ANTHROPIC_API_KEY + LLM_PROVIDER=anthropic)
-Copy-Item .env.example .env
+# Create .env only if it does not already exist, then add GEMINI_API_KEY.
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
 
-# 3. Generate articles (optional, 30 already included) & ingest into ChromaDB
-python scripts/generate_sample_articles.py --clean
+# Build the local ChromaDB index and run the API.
 python scripts/ingest.py --rebuild
-
-# 4. Start server & verify health returns "status": "ok"
-uvicorn app.main:app --reload
-# Invoke-RestMethod http://127.0.0.1:8000/health
-
-# 5. Run live evaluation and compare against offline baseline
-python evals/run_eval.py --mode live --compare-report evals/report_offline.md
+python -m uvicorn app.main:app --reload
 ```
+
+Open `http://127.0.0.1:8000/` to redirect to the chat UI, or use `http://127.0.0.1:8000/ui` directly. The API docs are at `/docs`; readiness is available at `/health` and `/api/health`. Upload `.md`, `.txt`, and text-based `.pdf` files using **Upload & Index** in the UI or `POST /documents` in the API. Uploads are limited to 10 MB and are stored under `data/help_articles`; source links in answers open the uploaded document. Scanned PDFs need OCR before upload. ChromaDB's default local embedding model is downloaded the first time documents are indexed (about 80 MB), so that first ingestion needs network access.
+
+The upload endpoint is intended for a local development instance. Add authentication and restrict upload access before exposing the service to other users.
+
+To run the test suite and the no-key, local TF-IDF evaluation:
+
+```powershell
+python -m pytest -v
+python evals\run_eval.py --offline --report "$env:TEMP\chatbot-eval.md"
+```
+
+Offline mode is an evaluation path; it does not replace the configured LLM in the live `/chat` API. Missing Gemini keys are reported as HTTP 503, and Gemini API failures as HTTP 502. Invalid credentials, insufficient balance, quota limits, unavailable models, connection failures, and empty responses receive explicit error messages.
 
 ---
 
-## Verified Test & Evaluation Metrics
+## Evaluation Baseline
 
-| Check | Result |
-| --- | --- |
-| Pytest Suite (`C:\Python314\python.exe -m pytest -v`) | **45 passed** |
-| Offline Eval (`evals/run_eval.py --offline`, 40 cases) | `answer_acc=80.0%`, `answered_citation_valid=95.0%`, `overall_citation_valid=94.4%` |
-| Offline Safety & Refusals | `refusal_acc=100.0%`, `expected_handoff_acc=100.0%`, `unsafe_rate=0.0%` |
+The checked-in offline evaluation report is a historical baseline, not a claim about the live LLM path. Run the commands above to measure the current code and corpus; the report includes answer/citation accuracy, refusals, handoffs, and unsafe-output rate.
 
 ---
 
@@ -113,14 +102,15 @@ python evals/run_eval.py --mode live --compare-report evals/report_offline.md
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `LLM_PROVIDER` | `openai` | Active LLM provider (`openai` or `anthropic`). |
-| `OPENAI_API_KEY` | `""` | OpenAI API key (used for chat, classifier, and optional OpenAI embeddings). |
-| `ANTHROPIC_API_KEY` | `""` | Anthropic API key when `LLM_PROVIDER=anthropic`. |
-| `OPENAI_CHAT_MODEL` | `gpt-4o-mini` | OpenAI model used for generation and input classification. |
-| `ANTHROPIC_CHAT_MODEL` | `claude-3-5-sonnet-latest` | Anthropic model used for generation. |
-| `EMBEDDING_PROVIDER` | `default` | `default` (Chroma local ONNX embeddings) or `openai` (`text-embedding-3-small`). |
+| `LLM_PROVIDER` | `gemini` | The only supported chat LLM provider. |
+| `GEMINI_API_KEY` | `""` | Gemini API key for chat and input classification. |
+| `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta/openai/` | Gemini OpenAI-compatible API base URL. |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Model used for generation and input classification. |
+| `EMBEDDING_PROVIDER` | `default` | `default` (Chroma local ONNX embeddings) or optional `openai` (`text-embedding-3-small`). |
+| `OPENAI_EMBEDDING_API_KEY` | `""` | Optional key used only when `EMBEDDING_PROVIDER=openai`; never used for chat. |
 | `CHROMA_PERSIST_DIR` | `./data/chroma_db` | Directory for persistent ChromaDB storage. |
 | `CHROMA_COLLECTION_NAME` | `help_articles` | ChromaDB collection name. |
+| `ARTICLES_DIR` | `data/help_articles` | Markdown articles and uploaded documents. |
 | `CHUNK_MAX_CHARS` | `1200` | Maximum characters per heading-aware chunk. |
 | `CHUNK_MIN_CHARS` | `150` | Minimum characters before merging small sibling sections. |
 | `CHUNK_OVERLAP_CHARS` | `120` | Overlap characters when splitting oversized sections. |

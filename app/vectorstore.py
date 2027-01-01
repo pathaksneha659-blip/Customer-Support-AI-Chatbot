@@ -193,10 +193,12 @@ class ChromaVectorStore:
     @staticmethod
     def _build_embedding_function(settings: Settings, embedding_functions: Any) -> Any:
         if settings.embedding_provider == "openai":
-            if not settings.openai_api_key:
-                raise ValueError("OPENAI_API_KEY is required when EMBEDDING_PROVIDER=openai")
+            if not settings.openai_embedding_api_key:
+                raise ValueError(
+                    "OPENAI_EMBEDDING_API_KEY is required when EMBEDDING_PROVIDER=openai"
+                )
             return embedding_functions.OpenAIEmbeddingFunction(
-                api_key=settings.openai_api_key,
+                api_key=settings.openai_embedding_api_key,
                 model_name=settings.openai_embedding_model,
             )
         return embedding_functions.DefaultEmbeddingFunction()

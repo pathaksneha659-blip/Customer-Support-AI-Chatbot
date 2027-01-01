@@ -482,12 +482,12 @@ def _calibrate_tfidf_score(raw_cosine: float) -> float:
     """Calibrate sparse TF-IDF cosine [0, 1] onto the dense confidence scale.
 
     TF-IDF cosine on short queries vs. 150-300 word chunks typically clusters in
-    [0.05, 0.45]. Mapping >= 0.165 upward while keeping weak 1-word matches (< 0.165)
+    [0.05, 0.45]. Mapping >= 0.145 upward while keeping weak matches (< 0.145)
     below `min_relevance_score=0.25` prevents mis-triggering handoff gates.
     """
-    if raw_cosine < 0.165:
+    if raw_cosine < 0.145:
         return round(raw_cosine * 0.85, 4)
-    return round(min(1.0, 0.25 + (raw_cosine - 0.165) * 1.8), 4)
+    return round(min(1.0, 0.25 + (raw_cosine - 0.145) * 3.0), 4)
 
 
 def _build_offline_chat_fn(articles_dir: Path, min_relevance_score: float = 0.25) -> ChatFn:
@@ -611,18 +611,21 @@ def _build_offline_chat_fn(articles_dir: Path, min_relevance_score: float = 0.25
                 needs_handoff=True,
                 handoff_summary="No grounded context blocks found.",
             )
-        # Combine content from top retrieved blocks belonging to the top article
-        idx, title, url, content = blocks[0]
-        top_canon = canonicalize_url(url.strip())
-        same_article_texts = [
-            " ".join(line.strip() for line in b[3].strip().splitlines() if line.strip())
-            for b in blocks
-            if canonicalize_url(b[2].strip()) == top_canon
-        ]
-        body_text = " ".join(same_article_texts)
+        citation_indices: dict[str, int] = {}
+        citations: list[Citation] = []
+        excerpts: list[str] = []
+        for _idx, title, url, content in blocks:
+            canonical_url = canonicalize_url(url.strip())
+            citation_index = citation_indices.get(canonical_url)
+            if citation_index is None:
+                citation_index = len(citations) + 1
+                citation_indices[canonical_url] = citation_index
+                citations.append(Citation(title=title.strip(), url=url.strip()))
+            excerpt = " ".join(line.strip() for line in content.strip().splitlines() if line.strip())
+            excerpts.append(f"{excerpt} [{citation_index}]")
         return GroundedAnswer(
-            answer=f"{body_text} [{idx}]",
-            citations=[Citation(title=title.strip(), url=url.strip())],
+            answer="Relevant Help Center excerpts:\n\n" + "\n\n".join(excerpts),
+            citations=citations,
             confidence="high",
             needs_handoff=False,
             handoff_summary=None,
@@ -648,20 +651,14 @@ def _build_live_chat_fn(settings: Any) -> tuple[ChatFn, EvalMetadata]:
             "or run offline mode with '--mode offline'."
         ) from exc
 
-    if settings.llm_provider == "anthropic":
-        if not settings.anthropic_api_key:
-            raise RuntimeError(
-                "ANTHROPIC_API_KEY is not set in the environment or .env for LLM_PROVIDER=anthropic."
-            )
-    else:
-        if not settings.openai_api_key:
-            raise RuntimeError(
-                "OPENAI_API_KEY is not set in the environment or .env for LLM_PROVIDER=openai."
-            )
-
-    if settings.embedding_provider == "openai" and not settings.openai_api_key:
+    if not settings.gemini_api_key.strip():
         raise RuntimeError(
-            "OPENAI_API_KEY is required when EMBEDDING_PROVIDER=openai."
+            "GEMINI_API_KEY is not set in the environment or .env."
+        )
+
+    if settings.embedding_provider == "openai" and not settings.openai_embedding_api_key:
+        raise RuntimeError(
+            "OPENAI_EMBEDDING_API_KEY is required when EMBEDDING_PROVIDER=openai."
         )
 
     from app.pipeline import SupportPipeline
@@ -683,11 +680,7 @@ def _build_live_chat_fn(settings: Any) -> tuple[ChatFn, EvalMetadata]:
             if settings.embedding_provider == "openai"
             else "chromadb-default-onnx"
         ),
-        llm_model=(
-            settings.anthropic_chat_model
-            if settings.llm_provider == "anthropic"
-            else settings.openai_chat_model
-        ),
+        llm_model=settings.gemini_model,
         min_relevance_score=settings.min_relevance_score,
         top_k=settings.top_k_results,
     )
@@ -745,11 +738,7 @@ def main() -> None:
             execution_mode="http-api",
             retriever_backend="remote-fastapi",
             embedding_model=settings.embedding_provider,
-            llm_model=(
-                settings.anthropic_chat_model
-                if settings.llm_provider == "anthropic"
-                else settings.openai_chat_model
-            ),
+            llm_model=settings.gemini_model,
             min_relevance_score=settings.min_relevance_score,
             top_k=settings.top_k_results,
         )

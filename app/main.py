@@ -6,11 +6,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from app.config import Settings, get_settings
+from app.errors import LLMConfigurationError, LLMProviderError
 from app.ingest import ingest_articles
 from app.models import IngestResponse
 from app.pipeline import SupportPipeline, TelemetryStore
@@ -36,12 +37,20 @@ app.add_middleware(
 )
 
 _UI_PATH = Path(__file__).resolve().parent.parent / "static" / "index.html"
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+_SUPPORTED_UPLOAD_SUFFIXES = {".md", ".txt", ".pdf"}
 
 
 @app.get("/ui", include_in_schema=False)
 def serve_ui() -> FileResponse:
     """Serve the single-file customer support chat UI."""
     return FileResponse(_UI_PATH, media_type="text/html")
+
+
+@app.get("/", include_in_schema=False)
+def redirect_root_to_ui() -> RedirectResponse:
+    """Send browser visits to the customer support chat UI."""
+    return RedirectResponse(url="/ui", status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
 
 @lru_cache
@@ -51,7 +60,18 @@ def get_telemetry() -> TelemetryStore:
 
 
 def get_vector_store(settings: Settings = Depends(get_settings)) -> VectorStore:
-    return VectorStore(settings)
+    try:
+        return VectorStore(settings)
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="ChromaDB is unavailable. Install the project dependencies first.",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
 
 
 def get_pipeline(
@@ -114,6 +134,7 @@ def _probe_chromadb_health(settings: Settings) -> dict[str, Any]:
 
 
 @app.get("/health")
+@app.get("/api/health")
 def health(
     strict: bool = False,
     settings: Settings = Depends(get_settings),
@@ -162,6 +183,76 @@ def ingest(
         return ingest_articles(settings=settings, vector_store=vector_store)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@app.post("/documents", response_model=IngestResponse, status_code=status.HTTP_201_CREATED)
+def upload_document(
+    file: UploadFile = File(...),
+    settings: Settings = Depends(get_settings),
+    vector_store: VectorStore = Depends(get_vector_store),
+) -> IngestResponse:
+    """Save and index a Markdown, plain-text, or text-based PDF help document."""
+    filename = Path(file.filename or "").name
+    suffix = Path(filename).suffix.lower()
+    if not filename or filename in {".", ".."}:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A filename is required.")
+    if suffix not in _SUPPORTED_UPLOAD_SUFFIXES:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Only .md, .txt, and .pdf documents are supported.",
+        )
+
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if not content:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The uploaded file is empty.")
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Documents must be no larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
+        )
+
+    target_dir = settings.articles_dir.resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    destination = (target_dir / filename).resolve()
+    if destination.parent != target_dir:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid filename.")
+
+    try:
+        with destination.open("xb") as target:
+            target.write(content)
+    except FileExistsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"A document named '{filename}' already exists.",
+        ) from exc
+
+    try:
+        return ingest_articles(settings=settings, vector_store=vector_store)
+    except (UnicodeDecodeError, ValueError) as exc:
+        destination.unlink(missing_ok=True)
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        destination.unlink(missing_ok=True)
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.get("/documents/{filename}", include_in_schema=False)
+def download_document(
+    filename: str,
+    settings: Settings = Depends(get_settings),
+) -> FileResponse:
+    """Serve a source document uploaded to the configured help-center directory."""
+    target_dir = settings.articles_dir.resolve()
+    document_path = (target_dir / filename).resolve()
+    if (
+        Path(filename).name != filename
+        or document_path.parent != target_dir
+        or not document_path.is_file()
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    return FileResponse(document_path, filename=document_path.name)
 
 
 @app.post("/chat", response_model=ChatResponse)
@@ -172,5 +263,7 @@ def chat(
     """Run input guardrails, retrieval, grounded generation, and output guardrails."""
     try:
         return pipeline.handle_chat(request)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except LLMConfigurationError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except LLMProviderError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
