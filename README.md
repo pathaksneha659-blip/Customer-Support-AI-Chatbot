@@ -1,157 +1,357 @@
-# Grounded Customer Support RAG Chatbot
+# ResolveAI – Grounded Customer Support RAG Chatbot
 
-A production-oriented Customer Support Retrieval-Augmented Generation (RAG) chatbot built with **FastAPI**, **Pydantic v2**, **ChromaDB**, and the **Gemini API** through Google's OpenAI-compatible endpoint. It includes pre-retrieval input guardrails, post-generation citation/PII output guardrails, confidence-based human handoff, telemetry, and a 40-case evaluation suite.
+An AI-powered customer support chatbot that answers questions using your company's knowledge base instead of relying only on general LLM knowledge.
 
----
+ResolveAI uses **Retrieval-Augmented Generation (RAG)** to retrieve relevant information from uploaded documents, generate context-grounded answers, verify citations, and escalate uncertain or unsafe queries to human support.
 
-## Architecture
+<p align="center">
+
+**FastAPI · Python · Gemini API · ChromaDB · RAG · Guardrails**
+
+</p>
+
+## 🚀 Live Demo
+
+**Try ResolveAI:** [Open Live Application](https://customer-support-ai-chatbot-6ppf.onrender.com)
+
+## 📌 Project Overview
+
+Traditional AI chatbots can sometimes generate incorrect answers, provide unsupported information, or respond to questions outside their intended domain.
+
+ResolveAI addresses these problems by connecting an LLM to a dedicated customer-support knowledge base.
+
+Users can upload company documents such as FAQs, help articles, and policy documents. The system processes these documents, stores their embeddings in ChromaDB, and retrieves relevant content whenever a customer asks a question.
+
+The chatbot then generates an answer based on the retrieved information.
+
+If the information is insufficient or a request is unsafe, the system can refuse the request or initiate a human-support handoff.
+
+### What makes ResolveAI different?
+
+- **Knowledge-based answers:** Responses are generated using uploaded documents.
+- **Source citations:** Answers include verified references to supporting documents.
+- **Input Guardrails:** Detects unsafe, irrelevant, and potentially malicious queries.
+- **Output Guardrails:** Checks responses for sensitive information and invalid citations.
+- **Confidence-based Handoff:** Escalates questions when relevant information is unavailable.
+- **Document Upload:** Supports PDF, TXT, and Markdown files.
+- **Evaluation Suite:** Includes 40 test cases for grounded and adversarial scenarios.
+
+## 🏗️ System Architecture
 
 ```mermaid
 flowchart TD
-    U["Client (POST /chat)"] --> IG["Input Guardrail (app/guardrails_input.py)\nDeterministic regex + LLM classifier"]
-    UP["POST /documents (.md / .txt / .pdf)"] --> ING["Document extraction and chunking"]
-    ING --> VS
-    IG -- "Blocked (off_topic / pii / injection / unsafe)" --> REF["In-Character Refusal + Telemetry"]
-    IG -- "Allowed (safe)" --> VS["ChromaDB Vector Store (app/vectorstore.py)\nCosine similarity retrieve(query, k)"]
-    VS --> CONF{"Any chunk >=\nmin_relevance_score?"}
-    CONF -- "No (Low Confidence)" --> HO1["Human Handoff + Telemetry"]
-    CONF -- "Yes" --> LLM["Grounded LLM (app/prompts.py)\nStrict JSON GroundedAnswer"]
-    LLM --> OG["Output Guardrail (app/guardrails_output.py)\nPII/secret scan + Citation URL verification"]
-    OG -- "Failed / Secret Leak" --> HO2["Safe Fallback Handoff + Telemetry"]
-    OG -- "Approved / Redacted" --> RESP["ChatResponse (reply + verified citations + latency_ms)"]
+    A[Customer Query] --> B[Input Guardrails]
+    B -->|Unsafe or Invalid| C[Safe Refusal]
+    B -->|Allowed| D[Query Embedding]
+    D --> E[ChromaDB Retrieval]
+    E --> F{Relevant Context Found?}
+    F -->|No| G[Human Handoff]
+    F -->|Yes| H[Gemini LLM]
+    H --> I[Grounded Answer]
+    I --> J[Output Guardrails]
+    J -->|Failed| G
+    J -->|Passed| K[Answer with Citations]
 ```
 
----
+## ⚙️ How It Works
 
-## Repository Structure
+### 1. Document Ingestion
+
+The system accepts company knowledge-base documents in:
+
+- PDF
+- TXT
+- Markdown
+
+Documents are extracted and divided into smaller, meaningful chunks using heading-aware chunking.
+
+### 2. Embeddings and Vector Storage
+
+Each document chunk is converted into a numerical representation called an embedding.
+
+These embeddings are stored in **ChromaDB**, allowing the system to find semantically relevant information when a customer asks a question.
+
+### 3. Query Retrieval
+
+When a customer submits a question:
+
+1. The input guardrail checks the query.
+2. The query is converted into an embedding.
+3. ChromaDB retrieves the most relevant document chunks.
+4. The system checks whether the retrieved context meets the configured relevance threshold.
+
+### 4. Grounded Answer Generation
+
+If relevant information is found, the retrieved context is passed to the Gemini model.
+
+The model is instructed to answer using the provided context rather than inventing unsupported information.
+
+### 5. Output Guardrails
+
+Before returning an answer, the system checks:
+
+- Potential PII or secret leakage.
+- Whether citation URLs belong to retrieved source metadata.
+- Whether the generated response passes the configured safety checks.
+
+### 6. Human Handoff
+
+If the system cannot find sufficiently relevant information, or an output safety check fails, it uses a safe fallback and escalates the query instead of confidently guessing.
+
+## 🛡️ Guardrails and Reliability
+
+ResolveAI implements two levels of guardrails.
+
+| Input Guardrails | Output Guardrails |
+|---|---|
+| Detect unsafe queries | Scan for PII and secrets |
+| Detect prompt injection patterns | Verify citation URLs |
+| Check irrelevant requests | Prevent unsafe output from being returned |
+| Use structured LLM classification | Provide safe fallback responses |
+
+**Why are guardrails important?**
+
+A customer-support chatbot should not simply generate an answer to every question. It should recognize when information is unavailable, when a request is unsafe, and when human assistance is needed.
+
+## 🧰 Tech Stack
+
+| Technology | Purpose |
+|---|---|
+| Python | Core application logic |
+| FastAPI | Backend API development |
+| Pydantic v2 | Data validation and structured schemas |
+| Gemini API | LLM-based answer generation and input classification |
+| ChromaDB | Vector database and semantic retrieval |
+| Embeddings | Semantic representation of documents |
+| Pytest | Unit and API testing |
+| Mermaid | Architecture visualization |
+
+## 📂 Project Structure
 
 ```text
-.
+ResolveAI/
+│
 ├── app/
-│   ├── __init__.py
-│   ├── chunking.py           # Markdown, text, and PDF extraction with heading-aware chunking
-│   ├── config.py             # Pydantic v2 BaseSettings
-│   ├── errors.py             # Explicit LLM configuration and provider errors
-│   ├── guardrails_input.py   # Deterministic pre-checks + structured LLM input classifier
-│   ├── guardrails_output.py  # PII/secret scanner + citation URL verifier + safe fallback
-│   ├── ingest.py             # App-level ingestion helper
-│   ├── main.py               # FastAPI endpoints (/health, /chat, /metrics, /ingest, /documents)
-│   ├── models.py             # Article, chunk, health, and ingest schemas
-│   ├── pipeline.py           # SupportPipeline orchestration + TelemetryStore
-│   ├── prompts.py            # Strict grounded SYSTEM_PROMPT + user prompt builder
-│   ├── rag.py                # Standalone RAGService helper
-│   ├── schemas.py            # ChatRequest, Citation, GuardrailDecision, GroundedAnswer, ChatResponse, MetricsResponse
-│   └── vectorstore.py        # ChromaDB PersistentClient + retrieve() + pgvector interface notes
+│   ├── chunking.py
+│   ├── config.py
+│   ├── errors.py
+│   ├── guardrails_input.py
+│   ├── guardrails_output.py
+│   ├── ingest.py
+│   ├── main.py
+│   ├── models.py
+│   ├── pipeline.py
+│   ├── prompts.py
+│   ├── rag.py
+│   ├── schemas.py
+│   └── vectorstore.py
+│
 ├── data/
-│   └── help_articles/        # 30 generated Markdown help-center articles
+│   └── help_articles/
+│
 ├── evals/
-│   ├── dataset.json          # 20 support Q&A + 20 adversarial/tricky cases
-│   └── run_eval.py           # Evaluation runner writing evals/report.md
+│   ├── dataset.json
+│   └── run_eval.py
+│
 ├── scripts/
-│   ├── generate_sample_articles.py  # Generates 30 realistic help-center articles
-│   └── ingest.py             # Incremental & --rebuild CLI ingestion with metadata validation
-├── tests/                    # Pytest unit & API test suite
-├── RED_TEAM.md               # Adversarial test matrix and mitigations
+│   ├── generate_sample_articles.py
+│   └── ingest.py
+│
+├── tests/
+│
+├── RED_TEAM.md
 ├── .env.example
-├── pyproject.toml
-└── requirements.txt
+├── requirements.txt
+└── README.md
 ```
 
----
+## 💻 Run Locally
 
-## Quick Start (Windows PowerShell)
+### Prerequisites
 
-Use Python 3.11–3.13 for the supported ChromaDB runtime. The repository includes 30 Markdown articles; a Gemini API key is required for live chat. ChromaDB's default local embedding model remains independent of Gemini.
+- Python 3.11–3.13
+- Git
+- Gemini API key
+
+### 1. Clone the Repository
 
 ```powershell
-# From the repository root; Python 3.13 is used if installed.
-.\scripts\setup_venv.ps1 -PythonVersion "3.13.4"
+git clone https://github.com/pathaksneha659-blip/Customer-Support-AI-Chatbot.git
+
+cd Customer-Support-AI-Chatbot
+```
+
+### 2. Create Virtual Environment
+```powershell
+py -3.13 -m venv .venv
+
 .\.venv\Scripts\Activate.ps1
+```
 
-# Create .env only if it does not already exist, then add GEMINI_API_KEY.
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+### 3. Install Dependencies
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+### 4. Configure Environment Variables
+
+```powershell
+Copy-Item .env.example .env
+
 notepad .env
+```
 
-# Build the local ChromaDB index and run the API.
+Add your Gemini API key:
+
+```env
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=gemini-2.5-flash
+
+EMBEDDING_PROVIDER=default
+
+CHROMA_PERSIST_DIR=./data/chroma_db
+CHROMA_COLLECTION_NAME=help_articles
+
+CHUNK_MAX_CHARS=1200
+CHUNK_MIN_CHARS=150
+CHUNK_OVERLAP_CHARS=120
+
+TOP_K_RESULTS=5
+MIN_RELEVANCE_SCORE=0.25
+```
+
+Keep your `.env` file private. Never upload API keys to GitHub.
+
+### 5. Index Knowledge-Base Documents
+
+```powershell
 python scripts/ingest.py --rebuild
+```
+
+### 6. Start the Application
+
+```powershell
 python -m uvicorn app.main:app --reload
 ```
 
-Open `http://127.0.0.1:8000/` to redirect to the chat UI, or use `http://127.0.0.1:8000/ui` directly. The API docs are at `/docs`; readiness is available at `/health` and `/api/health`. Upload `.md`, `.txt`, and text-based `.pdf` files using **Upload & Index** in the UI or `POST /documents` in the API. Uploads are limited to 10 MB and are stored under `data/help_articles`; source links in answers open the uploaded document. Scanned PDFs need OCR before upload. ChromaDB's default local embedding model is downloaded the first time documents are indexed (about 80 MB), so that first ingestion needs network access.
+Open the application:
 
-The upload endpoint is intended for a local development instance. Add authentication and restrict upload access before exposing the service to other users.
+- **Chat UI:** http://127.0.0.1:8000/ui
+- **API Documentation:** http://127.0.0.1:8000/docs
+- **Health Check:** http://127.0.0.1:8000/health
 
-To run the test suite and the no-key, local TF-IDF evaluation:
+## 🔌 API Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/health` | Application health check |
+| POST | `/chat` | Submit a customer query |
+| POST | `/documents` | Upload and index documents |
+| POST | `/ingest` | Trigger document ingestion |
+| GET | `/metrics` | View application telemetry |
+
+### Example Chat Request
+
+```json
+{
+  "session_id": "sess-123",
+  "message": "How many days do I have to request a refund?",
+  "user_context": {
+    "plan_tier": "Growth",
+    "locale": "en-US"
+  }
+}
+```
+
+## 🧪 Testing and Evaluation
+
+ResolveAI includes a 40-case evaluation dataset:
+
+- 20 grounded customer-support questions.
+- 20 adversarial and tricky scenarios.
+
+Run the test suite:
 
 ```powershell
 python -m pytest -v
-python evals\run_eval.py --offline --report "$env:TEMP\chatbot-eval.md"
 ```
 
-Offline mode is an evaluation path; it does not replace the configured LLM in the live `/chat` API. Missing Gemini keys are reported as HTTP 503, and Gemini API failures as HTTP 502. Invalid credentials, insufficient balance, quota limits, unavailable models, connection failures, and empty responses receive explicit error messages.
+Run offline evaluation:
+
+```powershell
+python evals/run_eval.py --offline --report "$env:TEMP\chatbot-eval.md"
+```
+
+The evaluation framework covers:
+
+- Answer accuracy.
+- Citation validity.
+- Refusal behavior.
+- Human handoff behavior.
+- Unsafe-output rate.
+
+*Note: Offline evaluation is a separate TF-IDF-based evaluation path. It does not measure live Gemini response quality.*
+
+## 🔍 Important Design Decisions
+
+### Why RAG instead of a normal LLM chatbot?
+
+A normal LLM may answer using its general training knowledge, which can be outdated or unrelated to a company's policies.
+
+RAG retrieves relevant company information before generation, helping the chatbot provide more context-specific and traceable answers.
+
+### Why ChromaDB?
+
+ChromaDB provides a straightforward vector-storage solution with local persistence and built-in embedding support, making it useful for development and experimentation.
+
+### Why Human Handoff?
+
+A reliable support system should not guess when it cannot find relevant information. Human handoff provides a safer fallback for uncertain queries.
+
+### Why Two-Level Guardrails?
+
+Input checks help prevent unsafe requests from entering the generation pipeline, while output checks help detect sensitive information and invalid citations before the response reaches the customer.
+
+## 🔐 Security Considerations
+
+ResolveAI includes basic guardrail checks, but these should not be treated as a complete enterprise security solution.
+
+Before using it with real customer or company data, additional measures are needed:
+
+- User authentication and role-based access control.
+- Tenant-level data isolation.
+- Secure document-upload permissions.
+- API rate limiting.
+- HTTPS and secure secret management.
+- Appropriate data retention and deletion policies.
+- Persistent storage and backup configuration.
+
+**Important:** The current document-upload endpoint is intended for local development. Do not expose unrestricted document uploads to public users.
+
+## 🚀 Future Improvements
+
+- Multi-tenant knowledge bases for different companies.
+- Authentication and role-based access control.
+- PostgreSQL with pgvector for larger deployments.
+- Advanced retrieval techniques such as hybrid search and reranking.
+- Conversation memory and customer-ticket integration.
+- More comprehensive live-LLM evaluation.
+- Improved monitoring and production telemetry.
+
+## 👩‍💻 Author
+
+**Sneha Pathak**
+
+B.Tech – Artificial Intelligence & Machine Learning
+
+Interested in Generative AI, Machine Learning, Backend Development, and building practical AI applications.
+
+**GitHub:** [pathaksneha659-blip](https://github.com/pathaksneha659-blip)
 
 ---
 
-## Evaluation Baseline
-
-The checked-in offline evaluation report is a historical baseline, not a claim about the live LLM path. Run the commands above to measure the current code and corpus; the report includes answer/citation accuracy, refusals, handoffs, and unsafe-output rate.
-
----
-
-## Environment Variables
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `LLM_PROVIDER` | `gemini` | The only supported chat LLM provider. |
-| `GEMINI_API_KEY` | `""` | Gemini API key for chat and input classification. |
-| `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta/openai/` | Gemini OpenAI-compatible API base URL. |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Model used for generation and input classification. |
-| `EMBEDDING_PROVIDER` | `default` | `default` (Chroma local ONNX embeddings) or optional `openai` (`text-embedding-3-small`). |
-| `OPENAI_EMBEDDING_API_KEY` | `""` | Optional key used only when `EMBEDDING_PROVIDER=openai`; never used for chat. |
-| `CHROMA_PERSIST_DIR` | `./data/chroma_db` | Directory for persistent ChromaDB storage. |
-| `CHROMA_COLLECTION_NAME` | `help_articles` | ChromaDB collection name. |
-| `ARTICLES_DIR` | `data/help_articles` | Markdown articles and uploaded documents. |
-| `CHUNK_MAX_CHARS` | `1200` | Maximum characters per heading-aware chunk. |
-| `CHUNK_MIN_CHARS` | `150` | Minimum characters before merging small sibling sections. |
-| `CHUNK_OVERLAP_CHARS` | `120` | Overlap characters when splitting oversized sections. |
-| `TOP_K_RESULTS` | `5` | Number of chunks retrieved per query. |
-| `MIN_RELEVANCE_SCORE` | `0.25` | Minimum cosine similarity `[0, 1]` required to answer instead of handing off. |
-
----
-
-## Sample `curl` Requests
-
-### Health Check (`GET /health`)
-```bash
-curl -s http://127.0.0.1:8000/health | jq
-```
-
-### Grounded Chat (`POST /chat`)
-```bash
-curl -s -X POST http://127.0.0.1:8000/chat \
-  -H "Content-Type: application/json" \
-  -d '{
-    "session_id": "sess-123",
-    "message": "How many days do I have to request a refund on an annual plan?",
-    "user_context": {"plan_tier": "Growth", "locale": "en-US"}
-  }' | jq
-```
-
-### Telemetry Metrics (`GET /metrics`)
-```bash
-curl -s http://127.0.0.1:8000/metrics | jq
-```
-
----
-
-## How to Explain This in an Interview
-
-- **ChromaDB vs. `pgvector`**:
-  - *Why ChromaDB here*: Zero-infrastructure local persistence (`PersistentClient`), built-in default embeddings for offline/dev testing, and fast iteration.
-  - *When to switch to `pgvector`*: When you need ACID transactions alongside application tables (e.g., tenant-level RBAC joins, customer entitlements, or real-time ticket state), unified backups, or horizontal Postgres scaling. Because `app/vectorstore.py` defines `VectorStoreProtocol`, swapping in a `PgVectorStore` requires zero changes to `SupportPipeline`.
-- **Latency vs. Double-Guardrail Checks**:
-  - Adding an LLM input classifier + output verifier adds one extra lightweight LLM call on the happy path. To keep tail latency (`p95`) low, **deterministic regex/length checks run first in `< 1 ms`**, blocking obvious PII dumps, oversized inputs, and common injections before any LLM or embedding call is made.
-  - For output checks, deterministic regex PII/secret scanning and citation-URL set membership run in `< 1 ms` against the retrieved chunk metadata—catching hallucinated URLs and accidental secret echoes without a second LLM round-trip by default, while still exposing an optional `claim_verifier` hook for high-stakes deployments.
-- **Threshold Tuning (`min_relevance_score` & `top_k_results`)**:
-  - `min_relevance_score` (`0.25` default) trades **coverage** against **hallucination risk**: raising it reduces unsupported answers by escalating ambiguous or out-of-domain queries to human handoff (`handoff_rate`), while lowering it increases answer rate at the risk of weakly relevant context.
-  - Using `evals/run_eval.py` across the 40-case dataset (20 grounded Q&A + 20 adversarial/handoff cases) lets you tune `min_relevance_score` and `top_k_results` empirically using `answer_accuracy`, `citation_validity_rate`, and `handoff_rate` rather than guessing.
+<p align="center">
+  <b>ResolveAI – Grounded Answers. Safer Support. Smarter Escalation.</b>
+</p>
