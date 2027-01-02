@@ -3,7 +3,7 @@ name = "support-rag-chatbot"
 version = "0.1.0"
 description = "Grounded Customer Support RAG Chatbot using FastAPI, Pydantic, ChromaDB, and Gemini."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.13.4"
 dependencies = [
     "fastapi==0.115.9",
     "uvicorn[standard]==0.34.0",

@@ -65,7 +65,7 @@ Use Python 3.11–3.13 for the supported ChromaDB runtime. The repository includ
 
 ```powershell
 # From the repository root; Python 3.13 is used if installed.
-.\scripts\setup_venv.ps1 -PythonVersion "3.13"
+.\scripts\setup_venv.ps1 -PythonVersion "3.13.4"
 .\.venv\Scripts\Activate.ps1
 
 # Create .env only if it does not already exist, then add GEMINI_API_KEY.
