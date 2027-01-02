@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+import secrets
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings, get_settings
 from app.errors import LLMConfigurationError, LLMProviderError
@@ -36,9 +38,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-_UI_PATH = Path(__file__).resolve().parent.parent / "static" / "index.html"
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+_UI_PATH = _STATIC_DIR / "index.html"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 _SUPPORTED_UPLOAD_SUFFIXES = {".md", ".txt", ".pdf"}
+
+app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
 
 
 @app.get("/ui", include_in_schema=False)
@@ -173,8 +178,24 @@ def metrics(telemetry: TelemetryStore = Depends(get_telemetry)) -> MetricsRespon
     return telemetry.snapshot()
 
 
+def require_admin_access(
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+    settings: Settings = Depends(get_settings),
+) -> None:
+    """Enforce X-Admin-Key when ADMIN_API_KEY is configured."""
+    expected = settings.admin_api_key.strip()
+    if not expected:
+        return
+    if not x_admin_key or not secrets.compare_digest(x_admin_key, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing X-Admin-Key header.",
+        )
+
+
 @app.post("/ingest", response_model=IngestResponse)
 def ingest(
+    _: None = Depends(require_admin_access),
     settings: Settings = Depends(get_settings),
     vector_store: VectorStore = Depends(get_vector_store),
 ) -> IngestResponse:
@@ -190,6 +211,7 @@ def ingest(
 @app.post("/documents", response_model=IngestResponse, status_code=status.HTTP_201_CREATED)
 def upload_document(
     file: UploadFile = File(...),
+    _: None = Depends(require_admin_access),
     settings: Settings = Depends(get_settings),
     vector_store: VectorStore = Depends(get_vector_store),
 ) -> IngestResponse:
@@ -238,6 +260,56 @@ def upload_document(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
+@app.get("/documents")
+def list_documents(
+    settings: Settings = Depends(get_settings),
+) -> list[dict[str, Any]]:
+    """List supported documents currently stored in the help-center directory."""
+    target_dir = settings.articles_dir.resolve()
+    if not target_dir.exists():
+        return []
+    items: list[dict[str, Any]] = []
+    for path in sorted(target_dir.iterdir()):
+        if not path.is_file() or path.suffix.lower() not in _SUPPORTED_UPLOAD_SUFFIXES:
+            continue
+        stat = path.stat()
+        items.append(
+            {
+                "filename": path.name,
+                "size_bytes": stat.st_size,
+                "suffix": path.suffix.lower().lstrip("."),
+                "url": f"/documents/{path.name}",
+            }
+        )
+    return items
+
+
+@app.delete("/documents/{filename}")
+def delete_document(
+    filename: str,
+    _: None = Depends(require_admin_access),
+    settings: Settings = Depends(get_settings),
+    vector_store: VectorStore = Depends(get_vector_store),
+) -> dict[str, Any]:
+    """Delete an uploaded document from disk and remove its chunks from ChromaDB."""
+    target_dir = settings.articles_dir.resolve()
+    document_path = (target_dir / filename).resolve()
+    if (
+        Path(filename).name != filename
+        or document_path.parent != target_dir
+        or document_path.suffix.lower() not in _SUPPORTED_UPLOAD_SUFFIXES
+        or not document_path.is_file()
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    document_path.unlink()
+    vector_store.delete_by_source_file(filename)
+    return {
+        "deleted": filename,
+        "remaining_chunks": vector_store.count(),
+    }
+
+
 @app.get("/documents/{filename}", include_in_schema=False)
 def download_document(
     filename: str,
@@ -249,6 +321,7 @@ def download_document(
     if (
         Path(filename).name != filename
         or document_path.parent != target_dir
+        or document_path.suffix.lower() not in _SUPPORTED_UPLOAD_SUFFIXES
         or not document_path.is_file()
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")

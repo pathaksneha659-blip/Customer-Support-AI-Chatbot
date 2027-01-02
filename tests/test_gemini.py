@@ -1,12 +1,13 @@
-"""Tests for the Gemini OpenAI-compatible chat client."""
+"""Tests for the official google-genai Gemini chat client."""
 
 from __future__ import annotations
 
 from types import SimpleNamespace
 
 import httpx
-import openai
 import pytest
+from google import genai
+from google.genai import errors
 from pydantic import ValidationError
 
 from app.config import Settings
@@ -25,31 +26,25 @@ def test_missing_gemini_key_fails_before_client_creation() -> None:
         chat_completion(Settings(gemini_api_key=""), system_prompt="system", user_prompt="user")
 
 
-def test_chat_uses_configured_key_url_model_and_json_mode(
+def test_chat_uses_configured_key_model_and_json_mode(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: dict[str, object] = {}
 
     class FakeClient:
-        def __init__(self, *, api_key: str, base_url: str) -> None:
+        def __init__(self, *, api_key: str) -> None:
             captured["api_key"] = api_key
-            captured["base_url"] = base_url
-            self.chat = SimpleNamespace(
-                completions=SimpleNamespace(create=self.create),
-            )
+            self.models = SimpleNamespace(generate_content=self.generate_content)
 
         @staticmethod
-        def create(**kwargs: object) -> SimpleNamespace:
+        def generate_content(**kwargs: object) -> SimpleNamespace:
             captured["request"] = kwargs
-            return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": true}'))]
-            )
+            return SimpleNamespace(text='{"ok": true}')
 
-    monkeypatch.setattr(openai, "OpenAI", FakeClient)
+    monkeypatch.setattr(genai, "Client", FakeClient)
     settings = Settings(
         gemini_api_key="unit-test-key",
-        gemini_base_url="https://gemini.example.test/openai/",
-        gemini_model="unit-test-model",
+        gemini_model="gemini-2.5-flash",
     )
 
     result = chat_completion(
@@ -62,12 +57,15 @@ def test_chat_uses_configured_key_url_model_and_json_mode(
 
     assert result == '{"ok": true}'
     assert captured["api_key"] == "unit-test-key"
-    assert captured["base_url"] == "https://gemini.example.test/openai/"
     request = captured["request"]
     assert isinstance(request, dict)
-    assert request["model"] == "unit-test-model"
-    assert request["max_tokens"] == 200
-    assert request["response_format"] == {"type": "json_object"}
+    assert request["model"] == "gemini-2.5-flash"
+    assert request["contents"] == "user prompt"
+    config = request["config"]
+    assert config.system_instruction == "system prompt"
+    assert config.max_output_tokens == 200
+    assert config.response_mime_type == "application/json"
+    assert config.thinking_config.thinking_budget == 0
 
 
 @pytest.mark.parametrize(
@@ -75,30 +73,31 @@ def test_chat_uses_configured_key_url_model_and_json_mode(
     [
         (401, "rejected the api key"),
         (402, "insufficient api balance"),
-        (404, "model is unavailable"),
+        (404, "model 'gemini-missing' is unavailable"),
         (429, "quota or rate limit"),
         (503, "temporarily unavailable"),
     ],
 )
 def test_provider_statuses_have_actionable_errors(status_code: int, message: str) -> None:
-    assert message in _status_error_message(status_code).lower()
+    assert message in _status_error_message(status_code, "gemini-missing").lower()
 
 
 def test_api_status_errors_do_not_leak_raw_response(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    request = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/openai/")
-    response = httpx.Response(status_code=429, request=request)
-    api_error = openai.APIStatusError("private provider details", response=response, body=None)
+    api_error = errors.APIError(
+        code=429,
+        response_json={"error": {"message": "private provider details"}},
+    )
 
     def fail_request(**_kwargs: object) -> None:
         raise api_error
 
     class FakeClient:
-        def __init__(self, *, api_key: str, base_url: str) -> None:
-            self.chat = SimpleNamespace(completions=SimpleNamespace(create=fail_request))
+        def __init__(self, *, api_key: str) -> None:
+            self.models = SimpleNamespace(generate_content=fail_request)
 
-    monkeypatch.setattr(openai, "OpenAI", FakeClient)
+    monkeypatch.setattr(genai, "Client", FakeClient)
     with pytest.raises(LLMProviderError, match="quota or rate limit") as exc_info:
         chat_completion(
             Settings(gemini_api_key="unit-test-key"),
@@ -109,17 +108,14 @@ def test_api_status_errors_do_not_leak_raw_response(
 
 
 def test_connection_failure_has_actionable_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    request = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/openai/")
-    api_error = openai.APIConnectionError(request=request)
-
     def fail_request(**_kwargs: object) -> None:
-        raise api_error
+        raise httpx.ConnectError("network unreachable")
 
     class FakeClient:
-        def __init__(self, *, api_key: str, base_url: str) -> None:
-            self.chat = SimpleNamespace(completions=SimpleNamespace(create=fail_request))
+        def __init__(self, *, api_key: str) -> None:
+            self.models = SimpleNamespace(generate_content=fail_request)
 
-    monkeypatch.setattr(openai, "OpenAI", FakeClient)
+    monkeypatch.setattr(genai, "Client", FakeClient)
     with pytest.raises(LLMProviderError, match="Could not connect"):
         chat_completion(
             Settings(gemini_api_key="unit-test-key"),
@@ -132,16 +128,12 @@ def test_empty_completion_is_an_explicit_provider_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class FakeClient:
-        def __init__(self, *, api_key: str, base_url: str) -> None:
-            self.chat = SimpleNamespace(
-                completions=SimpleNamespace(
-                    create=lambda **_kwargs: SimpleNamespace(
-                        choices=[SimpleNamespace(message=SimpleNamespace(content="  "))]
-                    )
-                )
+        def __init__(self, *, api_key: str) -> None:
+            self.models = SimpleNamespace(
+                generate_content=lambda **_kwargs: SimpleNamespace(text="  ")
             )
 
-    monkeypatch.setattr(openai, "OpenAI", FakeClient)
+    monkeypatch.setattr(genai, "Client", FakeClient)
     with pytest.raises(LLMProviderError, match="empty chat completion"):
         chat_completion(
             Settings(gemini_api_key="unit-test-key"),

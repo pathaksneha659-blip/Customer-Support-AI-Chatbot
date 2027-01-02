@@ -12,7 +12,7 @@ dependencies = [
     "chromadb==1.0.7",
     "posthog==3.25.0",
     "tokenizers==0.23.3",
-    "openai==1.76.0",
+    "google-genai==2.34.0",
     "pyyaml==6.0.2",
     "pypdf==5.4.0",
     "python-multipart==0.0.20",

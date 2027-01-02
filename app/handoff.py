@@ -9,7 +9,7 @@ from app.schemas import Citation
 from app.vectorstore import RetrievedChunk, deduplicate_by_canonical_url
 
 LOW_CONFIDENCE_HANDOFF_REPLY = (
-    "I couldn't find a help-center article that directly answers your question with high confidence. "
+    "I don't have enough information in our Help Center to answer that question accurately. "
     "I'm connecting you with a human support specialist who can help."
 )
 

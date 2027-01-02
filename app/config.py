@@ -16,10 +16,9 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # LLM configuration
+    # LLM configuration (Gemini via official google-genai SDK)
     llm_provider: Literal["gemini"] = "gemini"
     gemini_api_key: str = ""
-    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
     gemini_model: str = "gemini-2.5-flash"
 
     # Embedding configuration
@@ -40,6 +39,9 @@ class Settings(BaseSettings):
     # Retrieval & grounding parameters
     top_k_results: int = 5
     min_relevance_score: float = 0.25
+
+    # Optional admin key protecting document upload/delete/re-index endpoints
+    admin_api_key: str = ""
 
 
 @lru_cache

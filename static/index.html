@@ -3,550 +3,319 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AcmeSaaS Support RAG Chatbot</title>
-  <style>
-    :root {
-      --bg: #0f172a;
-      --panel: #1e293b;
-      --panel-alt: #0b1220;
-      --border: #334155;
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --accent-dark: #0284c7;
-      --ok: #22c55e;
-      --warn: #f59e0b;
-      --danger: #ef4444;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      height: 100vh;
-      display: flex;
-      flex-direction: column;
-    }
-    header {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 12px 20px;
-      background: var(--panel);
-      border-bottom: 1px solid var(--border);
-    }
-    header h1 {
-      margin: 0;
-      font-size: 1.05rem;
-      font-weight: 600;
-    }
-    .toolbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-      font-size: 0.85rem;
-    }
-    .upload-form {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
-    }
-    .upload-form input[type="file"] {
-      max-width: 190px;
-      font-size: 0.76rem;
-    }
-    .upload-form button { padding: 5px 9px; }
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: var(--panel-alt);
-      border: 1px solid var(--border);
-      color: var(--text);
-    }
-    .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--muted);
-    }
-    .dot.ok { background: var(--ok); }
-    .dot.degraded { background: var(--warn); }
-    .dot.error { background: var(--danger); }
-    button {
-      cursor: pointer;
-      border: 1px solid var(--border);
-      background: var(--panel-alt);
-      color: var(--text);
-      padding: 6px 12px;
-      border-radius: 6px;
-      font-size: 0.85rem;
-    }
-    button:hover { border-color: var(--accent); }
-    button.primary {
-      background: var(--accent-dark);
-      border-color: var(--accent);
-      font-weight: 600;
-    }
-    button:disabled { opacity: 0.55; cursor: not-allowed; }
-    main {
-      flex: 1;
-      display: grid;
-      grid-template-columns: 1fr 380px;
-      min-height: 0;
-    }
-    .chat-col {
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-      border-right: 1px solid var(--border);
-    }
-    .messages {
-      flex: 1;
-      overflow-y: auto;
-      padding: 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-    .msg {
-      max-width: 82%;
-      padding: 12px 14px;
-      border-radius: 10px;
-      line-height: 1.45;
-      font-size: 0.94rem;
-      border: 1px solid var(--border);
-    }
-    .msg.user {
-      align-self: flex-end;
-      background: #172554;
-      border-color: #1d4ed8;
-    }
-    .msg.bot {
-      align-self: flex-start;
-      background: var(--panel);
-    }
-    .badges {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-bottom: 8px;
-    }
-    .badge {
-      font-size: 0.72rem;
-      font-weight: 700;
-      padding: 2px 8px;
-      border-radius: 4px;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
-    }
-    .badge.handoff { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid #d97706; }
-    .badge.blocked { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid #dc2626; }
-    .badge.latency { background: rgba(56, 189, 248, 0.15); color: #7dd3fc; border: 1px solid #0284c7; }
-    .handoff-box {
-      margin-top: 8px;
-      padding: 8px 10px;
-      border-radius: 6px;
-      background: rgba(245, 158, 11, 0.1);
-      border: 1px solid rgba(245, 158, 11, 0.35);
-      font-size: 0.82rem;
-      color: #fde68a;
-    }
-    .citations {
-      margin-top: 10px;
-      padding-top: 8px;
-      border-top: 1px solid var(--border);
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      font-size: 0.82rem;
-    }
-    .citations a {
-      color: var(--accent);
-      text-decoration: none;
-      word-break: break-word;
-    }
-    .citations a:hover { text-decoration: underline; }
-    form.composer {
-      display: flex;
-      gap: 10px;
-      padding: 14px 20px;
-      background: var(--panel);
-      border-top: 1px solid var(--border);
-    }
-    form.composer input {
-      flex: 1;
-      padding: 10px 12px;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-      background: var(--panel-alt);
-      color: var(--text);
-      font-size: 0.95rem;
-    }
-    form.composer input:focus { outline: 1px solid var(--accent); }
-    aside {
-      display: flex;
-      flex-direction: column;
-      background: var(--panel-alt);
-      min-height: 0;
-      padding: 14px;
-      gap: 12px;
-      overflow-y: auto;
-    }
-    .side-card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px;
-    }
-    .side-card h2 {
-      margin: 0 0 8px 0;
-      font-size: 0.85rem;
-      color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-    .metrics-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-      font-size: 0.82rem;
-    }
-    .metric-item {
-      background: var(--panel-alt);
-      padding: 6px 8px;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-    }
-    .metric-item span { display: block; color: var(--muted); font-size: 0.74rem; }
-    .metric-item strong { font-size: 0.95rem; }
-    pre {
-      margin: 0;
-      white-space: pre-wrap;
-      word-break: break-word;
-      font-size: 0.76rem;
-      color: #cbd5e1;
-      max-height: 360px;
-      overflow-y: auto;
-    }
-    @media (max-width: 900px) {
-      main { grid-template-columns: 1fr; }
-      main > aside { display: none; }
-    }
-  </style>
+  <title>ResolveAI — Intelligent Conversations. Smarter Support.</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/static/styles.css?v=3" />
 </head>
 <body>
-  <header>
-    <h1>AcmeSaaS Customer Support RAG</h1>
-    <div class="toolbar">
-      <span class="pill" title="Current session ID">
-        Session: <code id="session-id-label"></code>
-      </span>
-      <button id="reset-session-btn" type="button">Reset Session</button>
-      <form id="upload-form" class="upload-form">
-        <input id="document-file" type="file" accept=".md,.txt,.pdf" aria-label="Help document" required />
-        <button id="upload-btn" type="submit">Upload &amp; Index</button>
-      </form>
-      <label class="pill" style="cursor:pointer;">
-        <input id="strict-toggle" type="checkbox" />
-        strict=true
-      </label>
-      <button id="refresh-health-btn" type="button">
-        <span id="health-dot" class="dot"></span>
-        <span id="health-text">Health: checking...</span>
-      </button>
-      <button id="refresh-metrics-btn" type="button">Refresh Metrics</button>
+  <!-- Minimal Glassy Navigation -->
+  <header id="site-header" class="site-header">
+    <div class="nav-inner">
+      <a href="#top" class="brand" aria-label="ResolveAI Home">
+        <svg class="brand-mark" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect width="40" height="40" rx="11" fill="#0F172A" />
+          <path d="M9.5 13.5C9.5 11.2909 11.2909 9.5 13.5 9.5H26.5C28.7091 9.5 30.5 11.2909 30.5 13.5V22.5C30.5 24.7091 28.7091 26.5 26.5 26.5H17L11 31V26.5C10.1716 26.5 9.5 25.8284 9.5 25V13.5Z" fill="#FFFFFF" />
+          <path d="M20 13.2L21.3 16.5L24.6 17.8L21.3 19.1L20 22.4L18.7 19.1L15.4 17.8L18.7 16.5L20 13.2Z" fill="#2563EB" />
+          <circle cx="29.5" cy="10.5" r="3.6" fill="#F97316" stroke="#0F172A" stroke-width="1.5" />
+        </svg>
+        <span class="brand-wordmark">Resolve<span>AI</span></span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#how-it-helps">How It Helps</a>
+        <a href="#why-resolveai">Why ResolveAI</a>
+        <a href="#knowledge-upload">Knowledge Base</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="nav-chat-btn" class="btn btn-nav" type="button">Start a Conversation</button>
+      </div>
     </div>
   </header>
 
-  <main>
-    <section class="chat-col">
-      <div id="messages" class="messages"></div>
-      <form id="chat-form" class="composer">
-        <input
-          id="chat-input"
-          type="text"
-          placeholder="Ask about billing, refunds, accounts, security, or integrations..."
-          autocomplete="off"
-          required
-        />
-        <button id="send-btn" class="primary" type="submit">Send</button>
-      </form>
+  <main id="top">
+    <!-- Full-Screen 100vh Editorial Hero -->
+    <section class="hero" aria-label="ResolveAI Hero">
+      <div class="hero-bg" aria-hidden="true"></div>
+      <div class="hero-overlay" aria-hidden="true"></div>
+
+      <div class="hero-content">
+        <p class="hero-eyebrow reveal">ResolveAI • Intelligent Conversations. Smarter Support.</p>
+        <h1 class="hero-title reveal reveal-delay-1">
+          SUPPORT THAT<br />
+          UNDERSTANDS YOU.
+        </h1>
+        <p class="hero-subtitle reveal reveal-delay-2">
+          Meet ResolveAI — your intelligent customer support assistant. Get instant answers,
+          personalized assistance and seamless support through natural conversations.
+        </p>
+
+        <div class="hero-ctas reveal reveal-delay-3">
+          <button id="hero-start-btn" class="btn btn-primary btn-lg" type="button">
+            Start a Conversation
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="5" y1="12" x2="19" y2="12" />
+              <polyline points="12 5 19 12 12 19" />
+            </svg>
+          </button>
+          <a href="#how-it-helps" class="btn btn-ghost btn-lg">Explore Features</a>
+        </div>
+      </div>
+
+      <div class="hero-scroll-hint" aria-hidden="true">
+        <span>Scroll to explore</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polyline points="6 9 12 15 18 9" />
+        </svg>
+      </div>
     </section>
 
-    <aside>
-      <div class="side-card">
-        <h2>Telemetry (/metrics)</h2>
-        <div id="metrics-grid" class="metrics-grid"></div>
+    <!-- How ResolveAI Helps -->
+    <section id="how-it-helps" class="section section-light">
+      <div class="section-inner">
+        <div class="section-head">
+          <span class="section-eyebrow">How ResolveAI Helps</span>
+          <h2>Conversational precision, grounded in your knowledge.</h2>
+          <p>
+            Every response is retrieved from verified help documentation, screened by dual safety
+            guardrails, and escalated seamlessly when a human specialist is needed.
+          </p>
+        </div>
+
+        <div class="feature-list">
+          <article class="feature-item">
+            <span class="feature-num">01</span>
+            <h3>Instant customer support</h3>
+            <p>Natural, polite responses in seconds powered by Google Gemini—no rigid phone trees or waiting in queues.</p>
+          </article>
+
+          <article class="feature-item">
+            <span class="feature-num">02</span>
+            <h3>Intelligent document-based answers</h3>
+            <p>Answers are strictly grounded in your indexed PDF, TXT, and Markdown articles with clickable source citations.</p>
+          </article>
+
+          <article class="feature-item">
+            <span class="feature-num">03</span>
+            <h3>Safe AI responses</h3>
+            <p>Deterministic and LLM input/output guardrails block prompt injections, redact PII, and verify every cited link.</p>
+          </article>
+
+          <article class="feature-item">
+            <span class="feature-num">04</span>
+            <h3>Human support escalation</h3>
+            <p>When confidence is low or an issue requires account access, ResolveAI hands off with a concise escalation summary.</p>
+          </article>
+        </div>
       </div>
-      <div class="side-card" style="flex:1; min-height: 180px;">
-        <h2>Last Raw JSON Payload</h2>
-        <pre id="raw-json">{}</pre>
+    </section>
+
+    <!-- Why ResolveAI -->
+    <section id="why-resolveai" class="section section-dark">
+      <div class="section-inner">
+        <div class="split-layout">
+          <div class="split-copy">
+            <span class="section-eyebrow light">Why ResolveAI</span>
+            <h2>Built for real customer conversations at scale.</h2>
+            <p>
+              Replace static FAQ walls with a responsive assistant that respects privacy, cites
+              every source, and knows when to bring in your team.
+            </p>
+            <button id="why-chat-btn" class="btn btn-light" type="button">Try the Assistant</button>
+          </div>
+
+          <div class="pillars-grid">
+            <div class="pillar">
+              <h3>Available 24/7</h3>
+              <p>Immediate guidance for billing, refunds, security, and integrations whenever customers reach out.</p>
+            </div>
+            <div class="pillar">
+              <h3>Context-aware conversations</h3>
+              <p>Multi-section semantic retrieval surfaces the exact policy excerpt matching the customer's question.</p>
+            </div>
+            <div class="pillar">
+              <h3>Source-backed responses</h3>
+              <p>Every non-escalated answer displays canonicalized, clickable citations directly from ChromaDB.</p>
+            </div>
+            <div class="pillar">
+              <h3>Secure support experience</h3>
+              <p>Protects sensitive customer data with pre-retrieval secret detection and post-generation redaction.</p>
+            </div>
+          </div>
+        </div>
       </div>
-    </aside>
+    </section>
+
+    <!-- Subtle Knowledge Base Upload Band -->
+    <section id="knowledge-upload" class="section section-subtle">
+      <div class="section-inner">
+        <div class="kb-band">
+          <div class="kb-copy">
+            <span class="section-eyebrow">Knowledge Base</span>
+            <h2>Keep ResolveAI grounded with your latest docs.</h2>
+            <p>
+              Upload PDF, TXT, or Markdown guides directly into ChromaDB. ResolveAI chunks, validates,
+              and indexes them immediately—no server restart required.
+            </p>
+            <p id="kb-status-line" class="kb-status-line">Checking indexed documents...</p>
+          </div>
+
+          <div class="kb-actions">
+            <div id="kb-dropzone" class="kb-dropzone">
+              <span>Drag &amp; drop a <strong>.pdf</strong>, <strong>.txt</strong>, or <strong>.md</strong> file here</span>
+              <input
+                id="kb-file-input"
+                type="file"
+                accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
+                class="sr-only-file"
+                aria-label="Select PDF, TXT, or Markdown document"
+              />
+              <div class="kb-btn-row">
+                <button id="kb-upload-btn" class="btn btn-primary" type="button">
+                  Upload Document
+                </button>
+                <button id="kb-reindex-btn" class="btn btn-outline-dark" type="button">
+                  Re-index
+                </button>
+              </div>
+              <input
+                id="kb-admin-key"
+                class="kb-admin-input"
+                type="password"
+                placeholder="Optional Admin Key (if ADMIN_API_KEY is set)"
+                autocomplete="off"
+              />
+            </div>
+            <div id="kb-upload-feedback" class="kb-feedback" role="status" aria-live="polite"></div>
+          </div>
+        </div>
+
+        <details id="kb-docs-details" class="kb-docs-details">
+          <summary>View Indexed Documents</summary>
+          <div id="kb-docs-list" class="kb-docs-list"></div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Final CTA -->
+    <section class="section cta-section">
+      <div class="section-inner cta-inner">
+        <h2>Ready for a better support experience?</h2>
+        <p>Start a live conversation with ResolveAI and experience instant, source-backed assistance.</p>
+        <button id="cta-chat-btn" class="btn btn-accent btn-lg" type="button">Chat with ResolveAI</button>
+      </div>
+    </section>
   </main>
 
-  <script>
-    const API_BASE = window.location.origin.startsWith("http")
-      ? window.location.origin
-      : "http://127.0.0.1:8000";
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <strong>ResolveAI</strong>
+        <span>Intelligent Conversations. Smarter Support.</span>
+      </div>
+      <div class="footer-status">
+        <span id="footer-health-dot" class="status-dot"></span>
+        <span id="footer-health-text">Connecting...</span>
+      </div>
+    </div>
+  </footer>
 
-    const messagesEl = document.getElementById("messages");
-    const chatForm = document.getElementById("chat-form");
-    const chatInput = document.getElementById("chat-input");
-    const sendBtn = document.getElementById("send-btn");
-    const sessionLabel = document.getElementById("session-id-label");
-    const resetSessionBtn = document.getElementById("reset-session-btn");
-    const uploadForm = document.getElementById("upload-form");
-    const documentFile = document.getElementById("document-file");
-    const uploadBtn = document.getElementById("upload-btn");
-    const strictToggle = document.getElementById("strict-toggle");
-    const refreshHealthBtn = document.getElementById("refresh-health-btn");
-    const refreshMetricsBtn = document.getElementById("refresh-metrics-btn");
-    const healthDot = document.getElementById("health-dot");
-    const healthText = document.getElementById("health-text");
-    const metricsGrid = document.getElementById("metrics-grid");
-    const rawJsonEl = document.getElementById("raw-json");
+  <!-- Drift-Inspired Floating Chat Widget -->
+  <div id="chat-widget-container" class="chat-widget-container">
+    <section
+      id="chat-widget"
+      class="chat-widget"
+      role="dialog"
+      aria-label="ResolveAI Customer Support Chat"
+      aria-hidden="true"
+    >
+      <header class="widget-header">
+        <div class="widget-brand">
+          <svg class="widget-logo" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <rect width="40" height="40" rx="11" fill="rgba(255,255,255,0.14)" />
+            <path d="M9.5 13.5C9.5 11.2909 11.2909 9.5 13.5 9.5H26.5C28.7091 9.5 30.5 11.2909 30.5 13.5V22.5C30.5 24.7091 28.7091 26.5 26.5 26.5H17L11 31V26.5C10.1716 26.5 9.5 25.8284 9.5 25V13.5Z" fill="#FFFFFF" />
+            <path d="M20 13.2L21.3 16.5L24.6 17.8L21.3 19.1L20 22.4L18.7 19.1L15.4 17.8L18.7 16.5L20 13.2Z" fill="#2563EB" />
+            <circle cx="29.5" cy="10.5" r="3.6" fill="#F97316" stroke="#0F172A" stroke-width="1.5" />
+          </svg>
+          <div>
+            <div class="widget-title">ResolveAI</div>
+            <div class="widget-subtitle">
+              <span id="widget-status-dot" class="status-dot"></span>
+              <span id="widget-status-text">Typically replies in seconds</span>
+            </div>
+          </div>
+        </div>
 
-    let sessionId = newSessionId();
+        <div class="widget-header-actions">
+          <button id="widget-reset-btn" class="widget-icon-btn" type="button" title="New conversation" aria-label="New conversation">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <polyline points="23 4 23 10 17 10" />
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+            </svg>
+          </button>
+          <button id="widget-close-btn" class="widget-icon-btn" type="button" title="Close chat" aria-label="Close chat">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+      </header>
 
-    function newSessionId() {
-      return "sess-" + Math.random().toString(36).slice(2, 10);
-    }
+      <div id="widget-messages" class="widget-messages"></div>
 
-    function escapeHtml(value) {
-      return String(value ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
-    }
+      <form id="widget-form" class="widget-composer">
+        <button id="widget-upload-btn" class="widget-attach-btn" type="button" title="Upload PDF, TXT, or Markdown" aria-label="Upload document">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+          </svg>
+        </button>
+        <input
+          id="widget-file-input"
+          type="file"
+          accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
+          class="sr-only-file"
+          aria-label="Attach PDF, TXT, or Markdown document"
+        />
+        <textarea
+          id="widget-input"
+          rows="1"
+          placeholder="Write a message..."
+          aria-label="Message ResolveAI"
+        ></textarea>
+        <button id="widget-send-btn" class="widget-send-btn" type="submit" aria-label="Send message">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="22" y1="2" x2="11" y2="13" />
+            <polygon points="22 2 15 22 11 13 2 9 22 2" />
+          </svg>
+        </button>
+      </form>
+      <div class="widget-powered">Grounded by ResolveAI • Source-backed answers</div>
+    </section>
 
-    function safeUrl(url) {
-      try {
-        const parsed = new URL(String(url), API_BASE);
-        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-          return parsed.href;
-        }
-      } catch (_) {}
-      return "#";
-    }
+    <button
+      id="chat-launcher"
+      class="chat-launcher"
+      type="button"
+      aria-label="Open ResolveAI chat"
+      aria-expanded="false"
+    >
+      <svg class="launcher-icon-chat" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      </svg>
+      <svg class="launcher-icon-close" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+        <line x1="18" y1="6" x2="6" y2="18" />
+        <line x1="6" y1="6" x2="18" y2="18" />
+      </svg>
+      <span class="launcher-pulse" aria-hidden="true"></span>
+    </button>
+  </div>
 
-    function updateSessionDisplay() {
-      sessionLabel.textContent = sessionId;
-    }
-
-    function appendUserMessage(text) {
-      const div = document.createElement("div");
-      div.className = "msg user";
-      div.innerHTML = escapeHtml(text);
-      messagesEl.appendChild(div);
-      messagesEl.scrollTop = messagesEl.scrollHeight;
-    }
-
-    function appendBotMessage(data) {
-      const div = document.createElement("div");
-      div.className = "msg bot";
-
-      const badges = [];
-      if (data.handoff) {
-        badges.push('<span class="badge handoff">HUMAN HANDOFF</span>');
-      }
-      if (data.blocked_reason) {
-        badges.push(`<span class="badge blocked">BLOCKED: ${escapeHtml(data.blocked_reason)}</span>`);
-      }
-      if (typeof data.latency_ms === "number") {
-        badges.push(`<span class="badge latency">${escapeHtml(data.latency_ms.toFixed(1))} ms</span>`);
-      }
-
-      let html = badges.length ? `<div class="badges">${badges.join("")}</div>` : "";
-      html += `<div>${escapeHtml(data.reply || "").replace(/\n/g, "<br>")}</div>`;
-
-      if (data.handoff && data.handoff_summary) {
-        html += `<div class="handoff-box"><strong>Handoff Summary:</strong> ${escapeHtml(data.handoff_summary)}</div>`;
-      }
-
-      if (Array.isArray(data.citations) && data.citations.length > 0) {
-        const links = data.citations
-          .map((c, idx) => {
-            const href = escapeHtml(safeUrl(c.url));
-            const title = escapeHtml(c.title || c.url);
-            return `<a href="${href}" target="_blank" rel="noopener noreferrer">[${idx + 1}] ${title}</a>`;
-          })
-          .join("");
-        html += `<div class="citations"><strong>Sources</strong>${links}</div>`;
-      }
-
-      div.innerHTML = html;
-      messagesEl.appendChild(div);
-      messagesEl.scrollTop = messagesEl.scrollHeight;
-    }
-
-    async function readResponse(res) {
-      const text = await res.text();
-      try {
-        return JSON.parse(text);
-      } catch (_) {
-        return { detail: text || `Request failed with HTTP ${res.status}` };
-      }
-    }
-
-    async function fetchHealth() {
-      const strict = strictToggle.checked ? "true" : "false";
-      try {
-        const res = await fetch(`${API_BASE}/health?strict=${strict}`);
-        const data = await res.json();
-        rawJsonEl.textContent = JSON.stringify(data, null, 2);
-
-        const isOk = res.ok && data.status === "ok";
-        healthDot.className = "dot " + (isOk ? "ok" : "degraded");
-        const count = data.indexed_chunks ?? data.vectorstore?.chunk_count ?? 0;
-        healthText.textContent = `Health: ${data.status} (${count} chunks, HTTP ${res.status})`;
-      } catch (err) {
-        healthDot.className = "dot error";
-        healthText.textContent = "Health: unreachable";
-        rawJsonEl.textContent = JSON.stringify({ error: String(err) }, null, 2);
-      }
-    }
-
-    async function fetchMetrics() {
-      try {
-        const res = await fetch(`${API_BASE}/metrics`);
-        const data = await res.json();
-        const items = [
-          ["Total Chats", data.total_chats],
-          ["Answered", data.answered_chats],
-          ["Refused", data.refused_chats],
-          ["Handoffs", `${data.handoff_count} (${(data.handoff_rate * 100).toFixed(1)}%)`],
-          ["Blocked Out", data.blocked_output_count],
-          ["p50 / p95 ms", `${data.p50_latency_ms} / ${data.p95_latency_ms}`],
-        ];
-        metricsGrid.innerHTML = items
-          .map(([k, v]) => `<div class="metric-item"><span>${escapeHtml(k)}</span><strong>${escapeHtml(v)}</strong></div>`)
-          .join("");
-      } catch (_) {
-        metricsGrid.innerHTML = `<div class="metric-item"><span>Status</span><strong>Unavailable</strong></div>`;
-      }
-    }
-
-    chatForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const message = chatInput.value.trim();
-      if (!message) return;
-
-      appendUserMessage(message);
-      chatInput.value = "";
-      sendBtn.disabled = true;
-      sendBtn.textContent = "Sending...";
-      const loading = document.createElement("div");
-      loading.className = "msg bot";
-      loading.setAttribute("aria-live", "polite");
-      loading.textContent = "Searching the Help Center...";
-      messagesEl.appendChild(loading);
-      messagesEl.scrollTop = messagesEl.scrollHeight;
-
-      try {
-        const res = await fetch(`${API_BASE}/chat`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ session_id: sessionId, message }),
-        });
-        const data = await readResponse(res);
-        loading.remove();
-        rawJsonEl.textContent = JSON.stringify(data, null, 2);
-        if (!res.ok) {
-          appendBotMessage({
-            reply: data.detail || `Request failed with HTTP ${res.status}`,
-            blocked_reason: `HTTP ${res.status}`,
-            citations: [],
-            handoff: false,
-          });
-        } else {
-          appendBotMessage(data);
-        }
-      } catch (err) {
-        loading.remove();
-        const errPayload = { error: String(err) };
-        rawJsonEl.textContent = JSON.stringify(errPayload, null, 2);
-        appendBotMessage({
-          reply: "Unable to reach the chatbot API.",
-          blocked_reason: "network_error",
-          citations: [],
-          handoff: false,
-        });
-      } finally {
-        sendBtn.disabled = false;
-        sendBtn.textContent = "Send";
-        chatInput.focus();
-        fetchMetrics();
-      }
-    });
-
-    uploadForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const file = documentFile.files[0];
-      if (!file) return;
-
-      uploadBtn.disabled = true;
-      uploadBtn.textContent = "Uploading...";
-      try {
-        const formData = new FormData();
-        formData.append("file", file);
-        const res = await fetch(`${API_BASE}/documents`, { method: "POST", body: formData });
-        const data = await readResponse(res);
-        rawJsonEl.textContent = JSON.stringify(data, null, 2);
-        if (!res.ok) {
-          appendBotMessage({
-            reply: data.detail || `Upload failed with HTTP ${res.status}`,
-            blocked_reason: `HTTP ${res.status}`,
-            citations: [],
-            handoff: false,
-          });
-        } else {
-          appendBotMessage({
-            reply: `Indexed ${data.chunks_indexed} chunks from ${file.name}.`,
-            citations: [],
-            handoff: false,
-          });
-          documentFile.value = "";
-          fetchHealth();
-        }
-      } catch (err) {
-        rawJsonEl.textContent = JSON.stringify({ error: String(err) }, null, 2);
-        appendBotMessage({
-          reply: "Unable to upload the document to the chatbot API.",
-          blocked_reason: "network_error",
-          citations: [],
-          handoff: false,
-        });
-      } finally {
-        uploadBtn.disabled = false;
-        uploadBtn.textContent = "Upload & Index";
-      }
-    });
-
-    resetSessionBtn.addEventListener("click", () => {
-      sessionId = newSessionId();
-      updateSessionDisplay();
-      messagesEl.innerHTML = "";
-      rawJsonEl.textContent = "{}";
-    });
-
-    strictToggle.addEventListener("change", fetchHealth);
-    refreshHealthBtn.addEventListener("click", fetchHealth);
-    refreshMetricsBtn.addEventListener("click", fetchMetrics);
-
-    updateSessionDisplay();
-    fetchHealth();
-    fetchMetrics();
-  </script>
+  <script src="/static/app.js?v=3"></script>
 </body>
 </html>

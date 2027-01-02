@@ -136,7 +136,75 @@ def test_ui_endpoint_serves_html() -> None:
     resp = client.get("/ui")
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/html")
-    assert "AcmeSaaS Customer Support RAG" in resp.text
+    assert "ResolveAI" in resp.text
+    assert "Intelligent Conversations. Smarter Support." in resp.text
+
+    css = client.get("/static/styles.css")
+    js = client.get("/static/app.js")
+    img = client.get("/static/hero-bg.jpg")
+    assert css.status_code == 200
+    assert js.status_code == 200
+    assert img.status_code == 200
+
+
+def test_list_documents_endpoint(tmp_path: Path) -> None:
+    (tmp_path / "guide.md").write_text("# Guide\nHello world", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("Some notes", encoding="utf-8")
+    (tmp_path / "ignore.exe").write_text("binary", encoding="utf-8")
+
+    app.dependency_overrides[get_settings] = lambda: Settings(articles_dir=tmp_path)
+    client = TestClient(app)
+    resp = client.get("/documents")
+    app.dependency_overrides.clear()
+
+    assert resp.status_code == 200
+    names = [item["filename"] for item in resp.json()]
+    assert names == ["guide.md", "notes.txt"]
+
+
+def test_delete_document_and_admin_key_protection(tmp_path: Path) -> None:
+    doc = tmp_path / "temp_doc.txt"
+    doc.write_text("Temporary help content.", encoding="utf-8")
+    deleted_sources: list[str] = []
+
+    class TrackingStore(StubVectorStore):
+        def delete_by_source_file(self, source_file: str) -> None:
+            deleted_sources.append(source_file)
+
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        articles_dir=tmp_path,
+        admin_api_key="top-secret-admin",
+    )
+    app.dependency_overrides[get_vector_store] = lambda: TrackingStore()
+    client = TestClient(app)
+
+    # Missing or wrong X-Admin-Key -> 401
+    assert client.delete("/documents/temp_doc.txt").status_code == 401
+    assert (
+        client.delete("/documents/temp_doc.txt", headers={"X-Admin-Key": "wrong"}).status_code
+        == 401
+    )
+    assert doc.exists()
+
+    # Valid X-Admin-Key -> 200 and removes both file and ChromaDB chunks
+    resp = client.delete(
+        "/documents/temp_doc.txt",
+        headers={"X-Admin-Key": "top-secret-admin"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["deleted"] == "temp_doc.txt"
+    assert not doc.exists()
+    assert deleted_sources == ["temp_doc.txt"]
+
+    # Deleting again -> 404
+    assert (
+        client.delete(
+            "/documents/temp_doc.txt",
+            headers={"X-Admin-Key": "top-secret-admin"},
+        ).status_code
+        == 404
+    )
+    app.dependency_overrides.clear()
 
 
 def test_root_redirects_to_ui_and_docs_are_available() -> None:

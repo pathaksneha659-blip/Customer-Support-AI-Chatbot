@@ -1,25 +1,30 @@
-"""Gemini chat completions through Google's OpenAI-compatible API."""
+"""Gemini chat completions using the official google-genai SDK."""
 
 from __future__ import annotations
 
-from typing import Any
+import httpx
 
 from app.config import Settings
 from app.errors import LLMConfigurationError, LLMProviderError
 
 
-def _status_error_message(status_code: int) -> str:
+def _status_error_message(status_code: int | None, model: str = "gemini-2.5-flash") -> str:
     if status_code in {401, 403}:
         return "Gemini rejected the API key or account access. Check GEMINI_API_KEY."
     if status_code == 402:
         return "The Gemini account has insufficient API balance."
     if status_code == 404:
-        return "The configured Gemini model is unavailable. Check GEMINI_MODEL."
+        return (
+            f"The configured Gemini model '{model}' is unavailable. "
+            "Check GEMINI_MODEL (supported examples: gemini-2.5-flash, gemini-2.5-flash-lite)."
+        )
     if status_code == 429:
         return "Gemini quota or rate limit reached. Please retry later."
-    if status_code >= 500:
+    if status_code is not None and status_code >= 500:
         return "The Gemini API is temporarily unavailable."
-    return f"The Gemini API rejected the request (HTTP {status_code})."
+    if status_code is not None:
+        return f"The Gemini API rejected the request (HTTP {status_code})."
+    return "The Gemini API could not complete the request."
 
 
 def chat_completion(
@@ -30,46 +35,48 @@ def chat_completion(
     max_tokens: int | None = None,
     json_mode: bool = False,
 ) -> str:
-    """Call the configured Gemini model and return non-empty message content."""
-    if not settings.gemini_api_key.strip():
+    """Call the configured Gemini model via google-genai and return non-empty text."""
+    api_key = settings.gemini_api_key.strip()
+    if not api_key:
         raise LLMConfigurationError("GEMINI_API_KEY is not configured.")
 
     try:
-        from openai import APIConnectionError, APIError, APIStatusError, OpenAI
+        from google import genai
+        from google.genai import errors, types
     except ImportError as exc:
         raise LLMConfigurationError(
-            "The openai package is required as the Gemini API client."
+            "The google-genai package is required as the Gemini API client."
         ) from exc
 
-    client = OpenAI(
-        api_key=settings.gemini_api_key,
-        base_url=settings.gemini_base_url,
-    )
-    request: dict[str, Any] = {
-        "model": settings.gemini_model,
+    config_kwargs: dict[str, object] = {
+        "system_instruction": system_prompt,
         "temperature": 0.0,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
     }
     if max_tokens is not None:
-        request["max_tokens"] = max_tokens
+        config_kwargs["max_output_tokens"] = max_tokens
     if json_mode:
-        request["response_format"] = {"type": "json_object"}
+        config_kwargs["response_mime_type"] = "application/json"
+        if "2.5-flash" in settings.gemini_model.lower():
+            config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+
+    config = types.GenerateContentConfig(**config_kwargs)
+    client = genai.Client(api_key=api_key)
 
     try:
-        response = client.chat.completions.create(**request)
-    except APIConnectionError as exc:
+        response = client.models.generate_content(
+            model=settings.gemini_model,
+            contents=user_prompt,
+            config=config,
+        )
+    except errors.APIError as exc:
+        status_code = getattr(exc, "code", None)
+        raise LLMProviderError(_status_error_message(status_code, settings.gemini_model)) from exc
+    except (httpx.RequestError, ConnectionError, TimeoutError, OSError) as exc:
         raise LLMProviderError("Could not connect to the Gemini API.") from exc
-    except APIStatusError as exc:
-        raise LLMProviderError(_status_error_message(exc.status_code)) from exc
-    except APIError as exc:
-        raise LLMProviderError("The Gemini API could not complete the request.") from exc
 
     try:
-        content = response.choices[0].message.content
-    except (AttributeError, IndexError, TypeError) as exc:
+        content = response.text
+    except (AttributeError, ValueError, TypeError) as exc:
         raise LLMProviderError("Gemini returned an invalid chat completion response.") from exc
 
     if not isinstance(content, str) or not content.strip():
